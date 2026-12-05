@@ -1,0 +1,28 @@
+# GitShield scans its own repository with the same reusable workflow it
+# installs into user repositories, built from the commit under test.
+name: GitShield
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "23 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gitshield-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  gitshield:
+    name: GitShield
+    uses: ./.github/workflows/gitshield-scan.yml
+    permissions:
+      contents: read
+    with:
+      gitshield-ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      gitshield-repository: ${{ github.repository }}

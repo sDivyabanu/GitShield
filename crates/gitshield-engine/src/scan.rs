@@ -5,7 +5,7 @@ use crate::osv::OsvClient;
 use crate::walk::{scan_tree, TreeScanOptions};
 use crate::{external, git, Engine};
 use gitshield_core::config::{parse_repo_policy, PolicyConfig, REPO_POLICY_FILE};
-use gitshield_core::{CoverageItem, CoverageStatus, ScanKind, ScanReport};
+use gitshield_core::{CoverageItem, CoverageStatus, ResourceKind, ScanKind, ScanReport};
 use std::path::Path;
 
 #[derive(Debug, Clone)]
@@ -219,6 +219,25 @@ pub fn scan_directory(engine: &Engine, root: &Path, opts: &DirectoryScanOptions)
         )),
     }
 
+    // The policy's ignore_paths apply to every file-based finding, including
+    // history and external tool results, not only to the tree walk.
+    let before = report.findings.len();
+    report.findings.retain(|f| {
+        !matches!(
+            f.resource.kind,
+            ResourceKind::File
+                | ResourceKind::Workflow
+                | ResourceKind::Dependency
+                | ResourceKind::Commit
+        ) || !opts.tree.ignore.is_match(&f.resource.location)
+    });
+    let suppressed = before - report.findings.len();
+    if suppressed > 0 {
+        report.notes.push(format!(
+            "{suppressed} history or external-tool finding(s) in paths ignored by policy were suppressed."
+        ));
+    }
+
     report.finalize();
     report
 }
@@ -251,6 +270,64 @@ mod tests {
             .iter()
             .any(|c| c.check.contains("OSV") && c.status == CoverageStatus::Skipped));
         assert!(r.risk.score > 0);
+    }
+
+    #[test]
+    fn ignore_paths_apply_to_history_findings() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path();
+        let git = |args: &[&str]| {
+            let o = std::process::Command::new("git")
+                .args([
+                    "-c",
+                    "commit.gpgsign=false",
+                    "-c",
+                    "core.hooksPath=.nohooks",
+                ])
+                .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+                .args(args)
+                .current_dir(p)
+                .output()
+                .unwrap();
+            assert!(o.status.success());
+        };
+        git(&["init", "-q"]);
+        std::fs::create_dir_all(p.join("fixtures")).unwrap();
+        let token = format!("ghp_{}", "Zx9Cv8Bn7Mm6Ll5Kk4Jj3Hh2Gg1Ff0Dd9Ss8");
+        std::fs::write(
+            p.join("fixtures/t.txt"),
+            format!(
+                "T={token}
+"
+            ),
+        )
+        .unwrap();
+        std::fs::write(
+            p.join("app.txt"),
+            format!(
+                "T={token}
+"
+            ),
+        )
+        .unwrap();
+        git(&["add", "."]);
+        git(&["commit", "-q", "-m", "x"]);
+        let mut b = globset::GlobSetBuilder::new();
+        b.add(globset::Glob::new("fixtures/**").unwrap());
+        let opts = DirectoryScanOptions {
+            tree: TreeScanOptions {
+                ignore: b.build().unwrap(),
+                ..Default::default()
+            },
+            history_depth: 5,
+            ..Default::default()
+        };
+        let r = scan_directory(&Engine::builtin().unwrap(), p, &opts);
+        assert!(r
+            .findings
+            .iter()
+            .all(|f| !f.resource.location.starts_with("fixtures/")));
+        assert!(r.findings.iter().any(|f| f.resource.location == "app.txt"));
     }
 
     #[test]
