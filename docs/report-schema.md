@@ -41,7 +41,7 @@ when they are empty.
     "by_severity": { "critical": 0, "high": 0, "medium": 0, "low": 0, "info": 0 },
     "contributions": [ { "category": "Exposed secret", "findings": 1, "points": 34.0 } ],
     "confirmed_malicious": 0,
-    "credentials_to_rotate": 0
+    "credentials_to_rotate": 0              // distinct credentials, not findings
   },
   "coverage": [
     {
