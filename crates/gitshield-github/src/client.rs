@@ -19,7 +19,9 @@ const MAX_RATE_WAIT_SECS: u64 = 60;
 
 #[derive(Debug, thiserror::Error)]
 pub enum GhError {
-    #[error("GitHub rejected the credentials (HTTP 401). Run `gh auth login` again or check the token")]
+    #[error(
+        "GitHub rejected the credentials (HTTP 401). Run `gh auth login` again or check the token"
+    )]
     Unauthorized,
     #[error("access denied by GitHub (HTTP 403) for {path}: {message}")]
     Forbidden { path: String, message: String },
@@ -476,7 +478,10 @@ pub fn encode_segment(s: &str) -> String {
 
 /// Percent-encode a file path, keeping `/` separators.
 pub fn encode_path(p: &str) -> String {
-    p.split('/').map(encode_segment).collect::<Vec<_>>().join("/")
+    p.split('/')
+        .map(encode_segment)
+        .collect::<Vec<_>>()
+        .join("/")
 }
 
 #[cfg(test)]
@@ -506,7 +511,9 @@ pub(crate) mod tests {
             ("octo-org".into(), "my.repo_1".into())
         );
         assert!(parse_repo_slug("https://github.com/a/b.git").is_ok());
-        for bad in ["noslash", "a/b/c", "../x", "a/..", "a b/c", "-a/b", "a/b;rm"] {
+        for bad in [
+            "noslash", "a/b/c", "../x", "a/..", "a b/c", "-a/b", "a/b;rm",
+        ] {
             assert!(parse_repo_slug(bad).is_err(), "{bad}");
         }
     }
@@ -514,7 +521,10 @@ pub(crate) mod tests {
     #[test]
     fn encoding() {
         assert_eq!(encode_segment("feat/x y"), "feat%2Fx%20y");
-        assert_eq!(encode_path(".github/workflows/a b.yml"), ".github/workflows/a%20b.yml");
+        assert_eq!(
+            encode_path(".github/workflows/a b.yml"),
+            ".github/workflows/a%20b.yml"
+        );
     }
 
     #[test]
@@ -536,7 +546,10 @@ pub(crate) mod tests {
             .mock("GET", "/user/repos?per_page=100")
             .match_header("authorization", "Bearer test-token-value")
             .match_header("x-github-api-version", API_VERSION)
-            .with_header("link", &format!("<{base}/user/repos?per_page=100&page=2>; rel=\"next\""))
+            .with_header(
+                "link",
+                &format!("<{base}/user/repos?per_page=100&page=2>; rel=\"next\""),
+            )
             .with_body(r#"[{"id":1},{"id":2}]"#)
             .create();
         let p2 = s
@@ -588,7 +601,10 @@ pub(crate) mod tests {
             Err(GhError::Forbidden { message, .. }) => assert!(message.contains("not accessible")),
             other => panic!("{other:?}"),
         }
-        assert!(matches!(gh.get("/d"), Err(GhError::Api { status: 502, .. })));
+        assert!(matches!(
+            gh.get("/d"),
+            Err(GhError::Api { status: 502, .. })
+        ));
         flaky.assert();
         assert!(matches!(gh.get("/e"), Err(GhError::RateLimited { .. })));
     }
@@ -633,6 +649,9 @@ pub(crate) mod tests {
         let gh = client(&s);
         assert_eq!(gh.download("/tar", 1000).unwrap().len(), 100);
         assert!(matches!(gh.download("/tar", 10), Err(GhError::Download(_))));
-        assert!(matches!(gh.download("/evil", 1000), Err(GhError::Download(_))));
+        assert!(matches!(
+            gh.download("/evil", 1000),
+            Err(GhError::Download(_))
+        ));
     }
 }

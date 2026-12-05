@@ -19,9 +19,7 @@ pub struct Token(String);
 impl Token {
     pub fn new(value: impl Into<String>) -> Option<Token> {
         let v = value.into().trim().to_string();
-        let valid = !v.is_empty()
-            && v.len() <= 1024
-            && v.chars().all(|c| c.is_ascii_graphic());
+        let valid = !v.is_empty() && v.len() <= 1024 && v.chars().all(|c| c.is_ascii_graphic());
         valid.then_some(Token(v))
     }
 
@@ -120,7 +118,14 @@ mod tests {
     fn token_debug_never_reveals_value() {
         let t = Token::new(format!("{}{}", "ghp_", "a".repeat(36))).unwrap();
         assert_eq!(format!("{t:?}"), "Token(<redacted>)");
-        assert!(!format!("{:?}", Credentials { token: t, source: TokenSource::GhCli }).contains("aaaa"));
+        assert!(!format!(
+            "{:?}",
+            Credentials {
+                token: t,
+                source: TokenSource::GhCli
+            }
+        )
+        .contains("aaaa"));
     }
 
     #[test]

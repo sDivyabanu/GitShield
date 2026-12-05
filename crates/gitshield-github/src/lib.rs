@@ -6,6 +6,7 @@
 //! pull requests. GitShield never pushes to default branches, never
 //! force-pushes and never rewrites history.
 
+pub mod audit;
 pub mod auth;
 pub mod client;
 
