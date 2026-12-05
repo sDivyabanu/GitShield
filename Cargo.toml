@@ -28,7 +28,6 @@ walkdir = "2"
 globset = "0.4"
 chrono = { version = "0.4", default-features = false, features = ["clock", "serde", "std"] }
 thiserror = "2"
-anyhow = "1"
 clap = { version = "4", features = ["derive", "wrap_help"] }
 ureq = { version = "2", features = ["json"] }
 flate2 = "1"
