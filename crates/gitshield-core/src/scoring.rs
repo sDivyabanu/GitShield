@@ -246,6 +246,31 @@ mod tests {
     }
 
     #[test]
+    fn many_minor_findings_do_not_inflate_the_risk_level() {
+        let lows: Vec<_> = (0..31)
+            .map(|i| {
+                Finding::builder(format!("low{i}"), "t")
+                    .severity(Severity::Low)
+                    .confidence(Confidence::Confirmed)
+                    .build()
+            })
+            .collect();
+        let s = risk_summary(&lows);
+        assert_eq!(s.score, 62);
+        assert_eq!(s.level, RiskLevel::Low);
+
+        let mut mixed = lows.clone();
+        mixed.push(f(
+            Severity::Medium,
+            Confidence::Confirmed,
+            Category::Configuration,
+        ));
+        let s = risk_summary(&mixed);
+        assert_eq!(s.score, 70);
+        assert_eq!(s.level, RiskLevel::Moderate);
+    }
+
+    #[test]
     fn confirmed_malware_is_always_critical() {
         let s = risk_summary(&[f(Severity::Low, Confidence::Confirmed, Category::Malware)]);
         assert_eq!(s.level, RiskLevel::Critical);
