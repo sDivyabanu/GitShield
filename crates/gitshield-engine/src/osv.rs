@@ -161,6 +161,18 @@ fn severity_of(detail: Option<&Value>) -> Severity {
     Severity::parse(label).unwrap_or(Severity::Medium)
 }
 
+/// RustSec (and some other databases) publish *informational* advisories, such
+/// as "unmaintained" or "unsound" notices, that are not vulnerabilities. The
+/// kind is stored in `affected[].database_specific.informational`.
+fn informational_kind(detail: Option<&Value>) -> Option<String> {
+    detail?.get("affected")?.as_array()?.iter().find_map(|a| {
+        a.pointer("/database_specific/informational")
+            .and_then(|i| i.as_str())
+            .filter(|s| !s.trim().is_empty())
+            .map(|s| s.trim().to_ascii_lowercase())
+    })
+}
+
 fn fixed_versions(detail: Option<&Value>, pkg: &PackageRef) -> Vec<String> {
     let mut out = Vec::new();
     let Some(affected) = detail
@@ -212,24 +224,38 @@ fn advisory_finding(
         .unwrap_or("No summary available")
         .to_string();
     let malicious = id.starts_with("MAL-");
+    let informational = if malicious {
+        None
+    } else {
+        informational_kind(detail)
+    };
     let mut res = Resource::new(ResourceKind::Dependency, &pkg.source);
     target.apply(&mut res);
     let coordinate = format!("{}@{} ({})", pkg.name, pkg.version, pkg.ecosystem);
     let fixed = fixed_versions(detail, pkg);
-    let b = Finding::builder(
-        format!("GS-OSV-{}", if malicious { "MALICIOUS" } else { "VULN" }),
-        if malicious {
-            format!("Known malicious package: {coordinate}")
-        } else {
-            format!("{id}: vulnerable dependency {coordinate}")
-        },
-    )
-    .method(DetectionMethod::VulnerabilityDatabase)
-    .detector("osv.dev")
-    .resource(res)
-    .evidence(format!("{coordinate} matches {id}"))
-    .reference(format!("https://osv.dev/vulnerability/{id}"))
-    .discriminator(format!("{id}:{}:{}", pkg.name, pkg.version));
+    let (rule, title) = if malicious {
+        (
+            "GS-OSV-MALICIOUS",
+            format!("Known malicious package: {coordinate}"),
+        )
+    } else if let Some(kind) = &informational {
+        (
+            "GS-OSV-ADVISORY",
+            format!("{id}: dependency flagged as {kind}: {coordinate}"),
+        )
+    } else {
+        (
+            "GS-OSV-VULN",
+            format!("{id}: vulnerable dependency {coordinate}"),
+        )
+    };
+    let b = Finding::builder(rule, title)
+        .method(DetectionMethod::VulnerabilityDatabase)
+        .detector("osv.dev")
+        .resource(res)
+        .evidence(format!("{coordinate} matches {id}"))
+        .reference(format!("https://osv.dev/vulnerability/{id}"))
+        .discriminator(format!("{id}:{}:{}", pkg.name, pkg.version));
     if malicious {
         b.severity(Severity::Critical)
             .confidence(Confidence::Confirmed)
@@ -237,6 +263,23 @@ fn advisory_finding(
             .explanation(format!("OSV lists this exact package version as malicious ({id}): {summary}. Installing it runs attacker-controlled code."))
             .recommendation("Remove the package, delete node_modules / virtual environments, reinstall from a clean lockfile, and rotate credentials on every machine and CI runner that installed it.")
             .cleanup(Cleanup::manual("Dependency removal must be done by the maintainers, followed by credential rotation."))
+            .build()
+    } else if let Some(kind) = informational {
+        b.severity(Severity::Low)
+            .confidence(Confidence::High)
+            .category(Category::Dependency)
+            .explanation(format!(
+                "{summary} (advisory {id}). This is an informational '{kind}' notice, not a known vulnerability: \
+                 the package is not known to be exploitable, but problems may no longer be fixed."
+            ))
+            .recommendation(if fixed.is_empty() {
+                "Plan a migration to a maintained alternative named in the advisory, or accept and document the risk.".to_string()
+            } else {
+                format!("Upgrade to: {}.", fixed.join(", "))
+            })
+            .cleanup(Cleanup::manual(
+                "Replacing a dependency is a code change for the maintainers.",
+            ))
             .build()
     } else {
         let rec = if fixed.is_empty() {
