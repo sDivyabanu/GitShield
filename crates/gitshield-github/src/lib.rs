@@ -9,6 +9,7 @@
 pub mod audit;
 pub mod auth;
 pub mod client;
+pub mod remediate;
 pub mod repo;
 
 pub use auth::{resolve_credentials, Credentials, Token, TokenSource};
