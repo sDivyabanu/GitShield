@@ -5,6 +5,7 @@
 //! detects exactly the same things in exactly the same way.
 
 pub mod content;
+pub mod deps;
 pub mod rules;
 pub mod secrets;
 pub mod workflow;
