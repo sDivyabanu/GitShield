@@ -4,6 +4,7 @@
 //! auditor, the GitHub Actions integration and remediation, so every component
 //! detects exactly the same things in exactly the same way.
 
+pub mod archive;
 pub mod content;
 pub mod deps;
 pub mod detect;
