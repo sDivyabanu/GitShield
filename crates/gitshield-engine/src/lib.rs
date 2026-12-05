@@ -12,6 +12,7 @@ pub mod external;
 pub mod git;
 pub mod osv;
 pub mod rules;
+pub mod scan;
 pub mod secrets;
 pub mod walk;
 pub mod workflow;
