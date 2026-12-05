@@ -471,3 +471,168 @@ fn walk(dir: &Path) -> Vec<std::path::PathBuf> {
     }
     out
 }
+
+mod github_mock {
+    use super::*;
+    use flate2::write::GzEncoder;
+
+    const SHA: &str = "0123456789abcdef0123456789abcdef01234567";
+
+    fn tarball(files: &[(&str, String)]) -> Vec<u8> {
+        let mut b = tar::Builder::new(GzEncoder::new(Vec::new(), flate2::Compression::fast()));
+        for (path, content) in files {
+            let mut h = tar::Header::new_gnu();
+            h.set_size(content.len() as u64);
+            h.set_mode(0o644);
+            h.set_entry_type(tar::EntryType::Regular);
+            h.set_cksum();
+            b.append_data(&mut h, format!("o-r-x/{path}"), content.as_bytes())
+                .unwrap();
+        }
+        b.into_inner().unwrap().finish().unwrap()
+    }
+
+    fn mock_repo(s: &mut mockito::ServerGuard) {
+        let wf = "on: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: some/action@v1\n";
+        s.mock("GET", "/repos/o/r")
+            .with_body(r#"{"full_name":"o/r","name":"r","default_branch":"main","private":false,"owner":{"login":"o"},"permissions":{"admin":true,"push":true}}"#)
+            .create();
+        s.mock("GET", "/repos/o/r/commits/main")
+            .with_body(format!(r#"{{"sha":"{SHA}"}}"#))
+            .create();
+        s.mock("GET", format!("/repos/o/r/tarball/{SHA}").as_str())
+            .with_body(tarball(&[(".github/workflows/ci.yml", wf.to_string())]))
+            .create();
+        s.mock(
+            "GET",
+            format!("/repos/o/r/commits?sha={SHA}&per_page=100").as_str(),
+        )
+        .with_body("[]")
+        .create();
+        use base64::Engine as _;
+        s.mock("GET", format!("/repos/o/r/contents/.github/workflows/ci.yml?ref={SHA}").as_str())
+            .with_body(
+                serde_json::json!({"type":"file","content": base64::engine::general_purpose::STANDARD.encode(wf)})
+                    .to_string(),
+            )
+            .create();
+        s.mock("GET", "/repos/some/action/commits/v1")
+            .with_body(r#"{"sha":"abcdefabcdefabcdefabcdefabcdefabcdefabcd"}"#)
+            .create();
+    }
+
+    fn with_api(e: &Env, s: &mockito::ServerGuard) -> Command {
+        let mut c = e.cmd_without_tools();
+        c.env("GITSHIELD_GITHUB_TOKEN", "mock-token")
+            .env("GITSHIELD_GITHUB_API_URL", s.url());
+        c
+    }
+
+    #[test]
+    fn api_url_override_must_be_https_or_local() {
+        let e = Env::new();
+        e.cmd()
+            .env("GITSHIELD_GITHUB_TOKEN", "t")
+            .env("GITSHIELD_GITHUB_API_URL", "http://evil.example")
+            .args(["inspect", "repository", "o/r"])
+            .assert()
+            .code(2);
+    }
+
+    #[test]
+    fn repository_inspection_and_dry_run_remediation() {
+        let e = Env::new();
+        let mut s = mockito::Server::new();
+        mock_repo(&mut s);
+        let no_writes = s.mock("POST", mockito::Matcher::Any).expect(0).create();
+        with_api(&e, &s)
+            .args([
+                "inspect",
+                "repository",
+                "o/r",
+                "--offline",
+                "--no-external",
+                "--no-settings",
+                "--history",
+                "0",
+                "--format",
+                "json",
+            ])
+            .assert()
+            .code(predicate::in_iter([0, 10]))
+            .stdout(predicate::str::contains("some/action@v1"));
+        let out = with_api(&e, &s)
+            .args([
+                "defend",
+                "repository",
+                "o/r",
+                "--dry-run",
+                "--offline",
+                "--format",
+                "json",
+            ])
+            .assert()
+            .success()
+            .get_output()
+            .stdout
+            .clone();
+        let out = String::from_utf8_lossy(&out);
+        assert!(
+            out.contains(
+                "+      - uses: some/action@abcdefabcdefabcdefabcdefabcdefabcdefabcd # v1"
+            ),
+            "{out}"
+        );
+        assert!(out.contains("Dry run"));
+        no_writes.assert();
+    }
+
+    #[test]
+    fn protect_install_dry_run_shows_plan_and_changes_nothing() {
+        let e = Env::new();
+        let mut s = mockito::Server::new();
+        s.mock("GET", "/user")
+            .with_body(r#"{"login":"o","type":"User"}"#)
+            .create();
+        s.mock("GET", "/repos/sDivyabanu/GitShield/commits/main")
+            .with_body(format!(r#"{{"sha":"{}"}}"#, "b".repeat(40)))
+            .create();
+        s.mock("GET", "/repos/o/r")
+            .with_body(r#"{"full_name":"o/r","name":"r","default_branch":"main","permissions":{"push":true}}"#)
+            .create();
+        s.mock(
+            "GET",
+            "/repos/o/r/contents/.github/workflows/gitshield.yml?ref=main",
+        )
+        .with_status(404)
+        .create();
+        let no_writes = s.mock("POST", mockito::Matcher::Any).expect(0).create();
+        let no_puts = s.mock("PUT", mockito::Matcher::Any).expect(0).create();
+        with_api(&e, &s)
+            .args(["protect", "install", "o/r", "--central", "--dry-run"])
+            .assert()
+            .success()
+            .stdout(
+                predicate::str::contains(
+                    "o/r: open a pull request adding .github/workflows/gitshield.yml",
+                )
+                .and(predicate::str::contains(
+                    "gitshield-security: create as PRIVATE",
+                ))
+                .and(predicate::str::contains("Dry run")),
+            );
+        no_writes.assert();
+        no_puts.assert();
+    }
+
+    #[test]
+    fn unauthorized_token_exit_code_3() {
+        let e = Env::new();
+        let mut s = mockito::Server::new();
+        s.mock("GET", "/user").with_status(401).create();
+        with_api(&e, &s)
+            .args(["inspect", "account"])
+            .assert()
+            .code(3);
+    }
+}
