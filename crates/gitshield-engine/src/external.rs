@@ -367,6 +367,47 @@ mod tests {
     }
 
     #[test]
+    fn tool_paths_are_made_relative_to_the_scan_root() {
+        // Gitleaks invoked on the relative directory `repo` (as in CI).
+        assert_eq!(
+            relative_to_root(Path::new("repo"), "repo/config/settings.py"),
+            "config/settings.py"
+        );
+        assert_eq!(
+            relative_to_root(Path::new("./repo/"), "./repo/a.js"),
+            "a.js"
+        );
+        // Absolute roots, both separators.
+        assert_eq!(
+            relative_to_root(Path::new("/tmp/scan"), "/tmp/scan/src/x.py"),
+            "src/x.py"
+        );
+        assert_eq!(
+            relative_to_root(Path::new(r"C:\t\scan"), r"C:\t\scan\src\x.py"),
+            "src/x.py"
+        );
+        // Already relative, or a sibling that only shares a name prefix.
+        assert_eq!(relative_to_root(Path::new("repo"), "src/a.js"), "src/a.js");
+        assert_eq!(
+            relative_to_root(Path::new("repo"), "repository/a.js"),
+            "repository/a.js"
+        );
+        assert_eq!(relative_to_root(Path::new("."), "./a/b.rs"), "a/b.rs");
+    }
+
+    #[test]
+    fn gitleaks_paths_match_policy_ignore_paths() {
+        let e = Engine::builtin().unwrap();
+        let tok = format!("ghp_{}", "Ab3dE5gH7jK9mN1pQ3sT5vW7yZ9bC1dF3hJ5");
+        let report = format!(
+            r#"[{{"RuleID":"github-pat","Description":"GitHub PAT","File":"repo/config/settings.py","StartLine":7,"Match":"t = {tok}"}}]"#
+        );
+        let f = parse_gitleaks(&report, Path::new("repo"), &e, &Target::default()).unwrap();
+        assert_eq!(f[0].resource.location, "config/settings.py");
+        assert_eq!(f[0].resource.line, Some(7));
+    }
+
+    #[test]
     fn semgrep_output_is_parsed() {
         let e = Engine::builtin().unwrap();
         let root = Path::new("/scan");
