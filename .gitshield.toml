@@ -1,0 +1,19 @@
+# GitShield policy for the GitShield repository itself.
+#
+# The files below intentionally contain suspicious-looking *test fixtures*
+# (detection test strings such as a PowerShell download cradle or a dummy
+# private-key header) and the detection rules themselves. Each entry was
+# reviewed individually; do not add broad patterns. Gitleaks still scans
+# the whole repository in CI.
+fail_on = "high"
+min_confidence = "high"
+ignore_paths = [
+    "rules/**",
+    "crates/gitshield-cli/tests/cli.rs",
+    "crates/gitshield-engine/src/detect.rs",
+    "crates/gitshield-engine/src/secrets.rs",
+    "crates/gitshield-engine/src/workflow.rs",
+    "crates/gitshield-machine/src/commandline.rs",
+    "crates/gitshield-machine/src/devenv.rs",
+    "crates/gitshield-machine/src/windows.rs",
+]
