@@ -4,6 +4,7 @@ mod ci;
 mod cmd_defend;
 mod cmd_init;
 mod cmd_inspect;
+mod cmd_protect;
 mod cmd_results;
 mod context;
 mod error;
@@ -52,6 +53,11 @@ pub enum Command {
         #[command(subcommand)]
         target: cmd_defend::DefendCommand,
     },
+    /// Set up automatic protection with GitHub Actions.
+    Protect {
+        #[command(subcommand)]
+        command: cmd_protect::ProtectCommand,
+    },
     /// List findings from the latest scans.
     Findings(cmd_results::FindingsArgs),
     /// Create report files.
@@ -77,6 +83,7 @@ fn run(cli: Cli) -> CliResult {
             cmd_inspect::run(&mut ui, target)
         }
         Command::Defend { target } => cmd_defend::run(&mut ui, target),
+        Command::Protect { command } => cmd_protect::run(&mut ui, command),
         Command::Findings(a) => cmd_results::findings(a),
         Command::Report { command } => cmd_results::report(command),
         Command::Quarantine { command } => cmd_results::quarantine(&mut ui, command),
