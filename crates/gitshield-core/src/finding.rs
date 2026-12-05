@@ -427,6 +427,22 @@ impl Finding {
         }
     }
 
+    /// Identifies the exposed credential behind a finding, so the same secret
+    /// found in the current file, in Git history and by an external tool is
+    /// counted once. Built from the repository, the file and the redacted
+    /// evidence; findings without evidence are never merged.
+    pub fn credential_key(&self) -> String {
+        match &self.evidence {
+            Some(ev) => format!(
+                "{}\u{0}{}\u{0}{}",
+                self.resource.repository.as_deref().unwrap_or(""),
+                self.resource.location,
+                ev
+            ),
+            None => self.id.clone(),
+        }
+    }
+
     /// True for findings backed by exact evidence of malicious content.
     pub fn is_confirmed_malicious(&self) -> bool {
         self.category == Category::Malware && self.confidence == Confidence::Confirmed
@@ -589,6 +605,26 @@ pub fn is_valid_finding_id(id: &str) -> bool {
         return false;
     };
     rest.len() == 12 && rest.chars().all(|c| c.is_ascii_hexdigit())
+}
+
+/// One finding per exposed credential, among findings that require rotation.
+/// When the same credential appears several times, the occurrence with a line
+/// number (the current file) is preferred over history or tool duplicates.
+pub fn distinct_credentials(findings: &[Finding]) -> Vec<&Finding> {
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    let with_line = findings
+        .iter()
+        .filter(|f| f.rotate_credential && f.resource.line.is_some());
+    let without_line = findings
+        .iter()
+        .filter(|f| f.rotate_credential && f.resource.line.is_none());
+    for f in with_line.chain(without_line) {
+        if seen.insert(f.credential_key()) {
+            out.push(f);
+        }
+    }
+    out
 }
 
 /// Sort findings most severe first, then by confidence, then by location.
