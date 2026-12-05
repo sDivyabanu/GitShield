@@ -550,6 +550,18 @@ mod tests {
     }
 
     #[test]
+    fn tool_errors_are_free_of_escape_codes() {
+        let raw = "\u{1b}[90m11:43AM\u{1b}[0m \u{1b}[31mFTL\u{1b}[0m \u{1b}[1munable to load gitleaks config\u{1b}[0m\n\n";
+        assert_eq!(
+            tool_error(raw.as_bytes(), "x"),
+            "11:43AM FTL unable to load gitleaks config"
+        );
+        assert_eq!(strip_ansi("\u{1b}]0;title\u{7}ok"), "ok");
+        assert_eq!(strip_ansi("plain"), "plain");
+        assert_eq!(tool_error(b"", "gitleaks failed"), "gitleaks failed");
+    }
+
+    #[test]
     fn semgrep_output_is_parsed() {
         let e = Engine::builtin().unwrap();
         let root = Path::new("/scan");
