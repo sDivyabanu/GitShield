@@ -88,7 +88,7 @@ next push or pull request. Then make the check required — see
 
 | Input | Default | Meaning |
 |---|---|---|
-| `gitshield-ref` | — (required) | full commit SHA of GitShield; must equal the SHA in `uses:` |
+| `gitshield-ref` | — (required) | full commit SHA of GitShield; use the same SHA as in `uses:` |
 | `gitshield-repository` | `sDivyabanu/GitShield` | where GitShield is built from |
 | `history-depth` | 50 | commits scanned for secrets (0–1000) |
 | `osv` | `true` | OSV.dev lookups (only ecosystem, name and version are sent) |
