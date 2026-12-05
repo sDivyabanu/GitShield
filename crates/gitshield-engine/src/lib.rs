@@ -5,6 +5,7 @@
 //! detects exactly the same things in exactly the same way.
 
 pub mod content;
+pub mod rules;
 
 use gitshield_core::Resource;
 
