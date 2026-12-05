@@ -4,3 +4,5 @@ pub mod commandline;
 pub mod devenv;
 pub mod parse;
 pub mod quarantine;
+#[cfg(windows)]
+pub mod windows;
