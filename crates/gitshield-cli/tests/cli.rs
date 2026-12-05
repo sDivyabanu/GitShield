@@ -365,3 +365,109 @@ fn ci_mode_uses_base_policy_and_publishes_summary() {
         .assert()
         .code(0);
 }
+
+#[test]
+fn machine_quarantine_and_restore_round_trip() {
+    let e = Env::new();
+    let dir = tempfile::tempdir().unwrap();
+    let sample = dir.path().join("sample.bin");
+    std::fs::write(&sample, FIXTURE_SAMPLE).unwrap();
+    let scan = |e: &Env| {
+        e.cmd()
+            .args([
+                "inspect",
+                "machine",
+                "--skip-system",
+                "--skip-temp",
+                "--skip-dev",
+                "--format",
+                "json",
+                "--path",
+            ])
+            .arg(dir.path())
+            .assert()
+    };
+    scan(&e)
+        .code(10)
+        .stdout(predicate::str::contains("GitShield harmless test sample"));
+    // Dry run changes nothing.
+    e.cmd()
+        .args(["defend", "machine", "--dry-run", "--format", "json"])
+        .assert()
+        .success();
+    assert!(sample.exists());
+    // Without --yes in a non-interactive session nothing happens.
+    e.cmd()
+        .args(["defend", "machine", "--format", "json"])
+        .assert()
+        .code(2);
+    assert!(sample.exists());
+    e.cmd()
+        .args(["defend", "machine", "--yes", "--format", "json"])
+        .assert()
+        .success();
+    assert!(!sample.exists());
+    let list = e
+        .cmd()
+        .args(["quarantine", "list"])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let list = String::from_utf8_lossy(&list).to_string();
+    let id = list
+        .lines()
+        .nth(1)
+        .unwrap()
+        .split_whitespace()
+        .next()
+        .unwrap()
+        .to_string();
+    assert!(id.starts_with("GS-"));
+    // The vault does not contain the plain sample.
+    for entry in walk(e.home.path().join("quarantine").as_path()) {
+        let bytes = std::fs::read(&entry).unwrap();
+        assert!(
+            !String::from_utf8_lossy(&bytes).contains("harmless test fixture"),
+            "{}",
+            entry.display()
+        );
+    }
+    // Restore never overwrites an existing file.
+    std::fs::write(&sample, "someone else's file").unwrap();
+    e.cmd()
+        .args(["quarantine", "restore", &id, "--yes"])
+        .assert()
+        .code(1);
+    std::fs::remove_file(&sample).unwrap();
+    e.cmd()
+        .args(["quarantine", "restore", &id, "--yes"])
+        .assert()
+        .success();
+    assert_eq!(std::fs::read_to_string(&sample).unwrap(), FIXTURE_SAMPLE);
+    // Stale or changed files are not quarantined: modify and try again.
+    scan(&e).code(10);
+    std::fs::write(&sample, "changed after the scan").unwrap();
+    e.cmd()
+        .args(["defend", "machine", "--yes", "--format", "json"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("changed since the inspection"));
+    assert!(sample.exists());
+}
+
+fn walk(dir: &Path) -> Vec<std::path::PathBuf> {
+    let mut out = Vec::new();
+    if let Ok(rd) = std::fs::read_dir(dir) {
+        for e in rd.flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                out.extend(walk(&p));
+            } else if p.extension().is_some_and(|x| x == "gsq") {
+                out.push(p);
+            }
+        }
+    }
+    out
+}
