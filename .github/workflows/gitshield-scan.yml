@@ -1,0 +1,181 @@
+# GitShield reusable repository scan.
+#
+# Call it from a repository with the caller workflow in templates/gitshield.yml
+# (installed by `gitshield protect install`). Pin both the `uses:` reference
+# and `gitshield-ref` to the same full commit SHA.
+#
+# Security properties
+# - Runs on `push`, `pull_request`, `schedule` and `workflow_dispatch` callers.
+#   It never needs `pull_request_target`; pull requests from forks get a
+#   read-only token and no secrets.
+# - The only permission used is `contents: read`. No secrets are required.
+# - Untrusted values are passed to scripts through environment variables,
+#   never interpolated into shell code.
+# - Code from the scanned repository is never built or executed.
+# - The repository policy (.gitshield.toml) is read from the base revision on
+#   pull requests, so a change cannot weaken its own scan.
+name: GitShield scan
+
+on:
+  workflow_call:
+    inputs:
+      gitshield-ref:
+        description: Full commit SHA of GitShield to build (the same SHA used in `uses:`).
+        required: true
+        type: string
+      gitshield-repository:
+        description: Repository GitShield is built from.
+        required: false
+        type: string
+        default: sDivyabanu/GitShield
+      history-depth:
+        description: Number of recent commits scanned for secrets.
+        required: false
+        type: number
+        default: 50
+      osv:
+        description: Look up locked dependency versions on OSV.dev (only ecosystem, name and version are sent).
+        required: false
+        type: boolean
+        default: true
+      fail-on-incomplete:
+        description: Fail the check when part of the scan could not run.
+        required: false
+        type: boolean
+        default: false
+    outputs:
+      exit-code:
+        description: "GitShield exit code (0 pass, 10 policy failure, 11 incomplete)."
+        value: ${{ jobs.scan.outputs.exit-code }}
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    name: GitShield
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    outputs:
+      exit-code: ${{ steps.scan.outputs.exit-code }}
+    env:
+      GITLEAKS_VERSION: "8.30.1"
+      GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+      SEMGREP_VERSION: "1.188.0"
+    steps:
+      - name: Validate inputs
+        env:
+          GS_REF: ${{ inputs.gitshield-ref }}
+          GS_REPO: ${{ inputs.gitshield-repository }}
+          GS_DEPTH: ${{ inputs.history-depth }}
+        run: |
+          if ! [[ "$GS_REF" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]]; then
+            echo "::error::gitshield-ref must be a full commit SHA (40 or 64 hex characters)"
+            exit 2
+          fi
+          if ! [[ "$GS_REPO" =~ ^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$ ]]; then
+            echo "::error::gitshield-repository must be owner/repo"
+            exit 2
+          fi
+          if ! [[ "$GS_DEPTH" =~ ^[0-9]+$ ]] || [ "$GS_DEPTH" -gt 1000 ]; then
+            echo "::error::history-depth must be a number between 0 and 1000"
+            exit 2
+          fi
+
+      - name: Check out the repository to scan
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: repo
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check out GitShield
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ inputs.gitshield-repository }}
+          ref: ${{ inputs.gitshield-ref }}
+          path: gitshield-src
+          persist-credentials: false
+
+      - name: Cache GitShield build
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ${{ runner.temp }}/gitshield-target
+          key: gitshield-${{ runner.os }}-${{ inputs.gitshield-ref }}
+
+      - name: Build GitShield
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/gitshield-target
+        run: |
+          rustup toolchain install stable --profile minimal
+          cargo build --release --locked -p gitshield-cli --manifest-path gitshield-src/Cargo.toml
+          echo "GITSHIELD_BIN=$CARGO_TARGET_DIR/release/gitshield" >> "$GITHUB_ENV"
+
+      - name: Install Gitleaks (checksum verified)
+        run: |
+          mkdir -p "$RUNNER_TEMP/tools"
+          curl -sSfL -o "$RUNNER_TEMP/gitleaks.tgz" \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          echo "${GITLEAKS_SHA256}  $RUNNER_TEMP/gitleaks.tgz" | sha256sum --check --strict -
+          tar -xzf "$RUNNER_TEMP/gitleaks.tgz" -C "$RUNNER_TEMP/tools" gitleaks
+          echo "$RUNNER_TEMP/tools" >> "$GITHUB_PATH"
+
+      - name: Install Semgrep
+        run: pipx install "semgrep==${SEMGREP_VERSION}"
+
+      - name: Scan
+        id: scan
+        env:
+          EVENT: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          PUSH_AFTER: ${{ github.sha }}
+          GS_DEPTH: ${{ inputs.history-depth }}
+          GS_OSV: ${{ inputs.osv }}
+          REPORT_DIR: ${{ runner.temp }}/gitshield-reports
+        run: |
+          args=(inspect directory repo --ci --format both --output "$REPORT_DIR" --history "$GS_DEPTH")
+          zero='^0+$'
+          if [ "$EVENT" = "pull_request" ] && [ -n "$PR_BASE" ]; then
+            args+=(--base "$PR_BASE" --head "$PR_HEAD")
+          elif [ "$EVENT" = "push" ] && [ -n "$PUSH_BEFORE" ] && ! [[ "$PUSH_BEFORE" =~ $zero ]]; then
+            args+=(--base "$PUSH_BEFORE" --head "$PUSH_AFTER")
+          fi
+          if [ "$GS_OSV" != "true" ]; then args+=(--offline); fi
+          set +e
+          "$GITSHIELD_BIN" "${args[@]}"
+          code=$?
+          set -e
+          echo "exit-code=$code" >> "$GITHUB_OUTPUT"
+          echo "GitShield exited with code $code"
+
+      - name: Upload reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: gitshield-report-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/gitshield-reports
+          retention-days: 30
+          if-no-files-found: warn
+
+      - name: Enforce policy
+        env:
+          CODE: ${{ steps.scan.outputs.exit-code }}
+          FAIL_INCOMPLETE: ${{ inputs.fail-on-incomplete }}
+        run: |
+          case "$CODE" in
+            0) echo "No blocking findings." ;;
+            10) echo "::error::GitShield found blocking security issues. Download the report artifact for details."; exit 1 ;;
+            11)
+              if [ "$FAIL_INCOMPLETE" = "true" ]; then
+                echo "::error::The GitShield scan was incomplete."; exit 1
+              fi
+              echo "::warning::The GitShield scan was incomplete; see the coverage section of the report." ;;
+            *) echo "::error::GitShield failed to run (exit code $CODE)."; exit 1 ;;
+          esac
