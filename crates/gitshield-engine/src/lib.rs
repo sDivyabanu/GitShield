@@ -9,6 +9,7 @@ pub mod content;
 pub mod deps;
 pub mod detect;
 pub mod git;
+pub mod osv;
 pub mod rules;
 pub mod secrets;
 pub mod walk;
