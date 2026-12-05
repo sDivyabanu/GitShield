@@ -3,6 +3,7 @@
 mod ci;
 mod cmd_init;
 mod cmd_inspect;
+mod cmd_results;
 mod context;
 mod error;
 mod summary;
@@ -45,6 +46,18 @@ pub enum Command {
         #[command(subcommand)]
         target: cmd_inspect::InspectCommand,
     },
+    /// List findings from the latest scans.
+    Findings(cmd_results::FindingsArgs),
+    /// Create report files.
+    Report {
+        #[command(subcommand)]
+        command: cmd_results::ReportCommand,
+    },
+    /// List or restore quarantined files.
+    Quarantine {
+        #[command(subcommand)]
+        command: cmd_results::QuarantineCommand,
+    },
     /// Show version information.
     Version,
 }
@@ -57,6 +70,9 @@ fn run(cli: Cli) -> CliResult {
             ui.ci = target.is_ci();
             cmd_inspect::run(&mut ui, target)
         }
+        Command::Findings(a) => cmd_results::findings(a),
+        Command::Report { command } => cmd_results::report(command),
+        Command::Quarantine { command } => cmd_results::quarantine(&mut ui, command),
         Command::Version => {
             cmd_init::version();
             Ok(code::OK)
