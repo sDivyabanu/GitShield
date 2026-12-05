@@ -430,6 +430,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "gitshield-report"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "gitshield-core",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+]
+
+[[package]]
 name = "globset"
 version = "0.4.22"
 source = "registry+https://github.com/rust-lang/crates.io-index"

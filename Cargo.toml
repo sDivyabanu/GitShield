@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "crates/gitshield-core",
     "crates/gitshield-engine",
+    "crates/gitshield-report",
 ]
 
 [workspace.package]
