@@ -51,6 +51,7 @@ it assumes, and the controls that address them.
 | Threat | Control |
 |---|---|
 | Malicious pull request disables its own scan | The policy is read from the base revision. |
+| Malicious pull request reconfigures the secret scanner | Gitleaks always runs with GitShield's own configuration (Gitleaks' default rules) and an empty ignore directory, so a `.gitleaks.toml` or `.gitleaksignore` in the repository is never used. |
 | Secrets exposed to fork pull requests | The scan workflow uses no secrets, has `contents: read` and uses `pull_request`, never `pull_request_target`. |
 | Script injection through event data | Event values reach scripts only through environment variables. |
 | Compromised third-party actions or tools | Every action is pinned to a full commit SHA. Gitleaks is verified by SHA-256. Semgrep is version-pinned and runs with `--metrics=off` against a local rule file. |
