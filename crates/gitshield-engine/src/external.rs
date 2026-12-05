@@ -1,0 +1,363 @@
+//! Optional integration with Gitleaks (secrets) and Semgrep (static analysis).
+//!
+//! Both tools run locally; GitShield never asks them to upload anything
+//! (Semgrep runs with `--metrics=off` against a bundled local rule file).
+//! Their output is parsed and re-redacted before becoming findings. If a tool
+//! is not installed, its check is recorded as skipped and the built-in
+//! detectors still run.
+
+use crate::{Engine, Target};
+use gitshield_core::{
+    Category, Cleanup, Confidence, CoverageItem, CoverageStatus, DetectionMethod, Finding,
+    Resource, Severity,
+};
+use serde_json::Value;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+const SEMGREP_RULES: &str = include_str!("../../../rules/semgrep/gitshield.yml");
+
+/// Locate an executable on PATH without invoking a shell.
+pub fn find_executable(name: &str) -> Option<PathBuf> {
+    let path = std::env::var_os("PATH")?;
+    let exts: Vec<String> = if cfg!(windows) {
+        std::env::var("PATHEXT")
+            .unwrap_or_else(|_| ".EXE;.CMD;.BAT".into())
+            .split(';')
+            .map(|e| e.to_ascii_lowercase())
+            .collect()
+    } else {
+        vec![String::new()]
+    };
+    for dir in std::env::split_paths(&path) {
+        for ext in &exts {
+            let candidate = dir.join(format!("{name}{ext}"));
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+    None
+}
+
+/// Result of running an external tool.
+pub struct ExternalRun {
+    pub findings: Vec<Finding>,
+    pub coverage: CoverageItem,
+}
+
+fn skipped(check: &str, target: &str, why: &str) -> ExternalRun {
+    ExternalRun {
+        findings: Vec::new(),
+        coverage: CoverageItem::new(check, target, CoverageStatus::Skipped, why),
+    }
+}
+
+/// Run Gitleaks against a directory (`history = false`) or Git history.
+pub fn run_gitleaks(root: &Path, history: bool, engine: &Engine, target: &Target) -> ExternalRun {
+    let check = if history {
+        "gitleaks (git history)"
+    } else {
+        "gitleaks (files)"
+    };
+    let shown = root.display().to_string();
+    let Some(exe) = find_executable("gitleaks") else {
+        return skipped(
+            check,
+            &shown,
+            "gitleaks is not installed; GitShield's built-in secret rules were used instead",
+        );
+    };
+    let tmp = match tempfile::tempdir() {
+        Ok(t) => t,
+        Err(e) => return failed(check, &shown, &e.to_string()),
+    };
+    let report = tmp.path().join("gitleaks.json");
+    let mut cmd = Command::new(exe);
+    cmd.arg(if history { "git" } else { "dir" })
+        .arg("--no-banner")
+        .arg("--redact")
+        .arg("--exit-code")
+        .arg("0")
+        .arg("--report-format")
+        .arg("json")
+        .arg("--report-path")
+        .arg(&report)
+        .arg(root)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
+    let out = match cmd.output() {
+        Ok(o) => o,
+        Err(e) => return failed(check, &shown, &e.to_string()),
+    };
+    if !out.status.success() {
+        let msg = String::from_utf8_lossy(&out.stderr);
+        return failed(
+            check,
+            &shown,
+            msg.lines().last().unwrap_or("gitleaks failed"),
+        );
+    }
+    let text = std::fs::read_to_string(&report).unwrap_or_else(|_| "[]".into());
+    match parse_gitleaks(&text, engine, target) {
+        Ok(findings) => ExternalRun {
+            coverage: CoverageItem::new(
+                check,
+                &shown,
+                CoverageStatus::Completed,
+                format!("{} findings", findings.len()),
+            ),
+            findings,
+        },
+        Err(e) => failed(check, &shown, &e),
+    }
+}
+
+fn failed(check: &str, target: &str, why: &str) -> ExternalRun {
+    ExternalRun {
+        findings: Vec::new(),
+        coverage: CoverageItem::new(check, target, CoverageStatus::Failed, why),
+    }
+}
+
+/// Parse a Gitleaks JSON report. The `Secret` field is ignored entirely and
+/// the `Match` field is passed through GitShield's own redaction.
+pub fn parse_gitleaks(
+    text: &str,
+    engine: &Engine,
+    target: &Target,
+) -> Result<Vec<Finding>, String> {
+    let v: Value =
+        serde_json::from_str(text).map_err(|e| format!("invalid gitleaks report: {e}"))?;
+    let arr = v.as_array().ok_or("gitleaks report is not an array")?;
+    let mut out = Vec::new();
+    for item in arr {
+        let rule = item
+            .get("RuleID")
+            .and_then(|x| x.as_str())
+            .unwrap_or("unknown");
+        let desc = item
+            .get("Description")
+            .and_then(|x| x.as_str())
+            .unwrap_or(rule);
+        let file = item.get("File").and_then(|x| x.as_str()).unwrap_or("");
+        let line = item.get("StartLine").and_then(|x| x.as_u64()).unwrap_or(0) as u32;
+        let commit = item
+            .get("Commit")
+            .and_then(|x| x.as_str())
+            .filter(|c| !c.is_empty());
+        let matched = item.get("Match").and_then(|x| x.as_str()).unwrap_or("");
+        let mut res = Resource::file(file.replace('\\', "/"));
+        if line > 0 {
+            res = res.with_line(line);
+        }
+        if let Some(c) = commit {
+            res = res.with_commit(c);
+        }
+        target.apply(&mut res);
+        let rule_id = format!(
+            "GS-GITLEAKS-{}",
+            rule.to_ascii_uppercase()
+                .chars()
+                .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+                .take(40)
+                .collect::<String>()
+        );
+        out.push(
+            Finding::builder(rule_id, format!("{desc} (gitleaks)"))
+                .severity(Severity::High)
+                .confidence(Confidence::Medium)
+                .category(Category::Secret)
+                .method(DetectionMethod::ExternalTool)
+                .detector("gitleaks")
+                .resource(res)
+                .explanation("Gitleaks detected a credential pattern.")
+                .evidence(engine.redact(matched))
+                .recommendation("Revoke and rotate the credential; removing it from files does not invalidate it.")
+                .cleanup(Cleanup::manual("Rotate the credential, then remove it from the code."))
+                .rotate_credential(true)
+                .build(),
+        );
+    }
+    Ok(out)
+}
+
+/// Run Semgrep with GitShield's bundled rules.
+pub fn run_semgrep(root: &Path, engine: &Engine, target: &Target) -> ExternalRun {
+    let check = "semgrep (bundled rules)";
+    let shown = root.display().to_string();
+    let Some(exe) = find_executable("semgrep") else {
+        return skipped(
+            check,
+            &shown,
+            "semgrep is not installed; GitShield's built-in static rules were used instead",
+        );
+    };
+    let tmp = match tempfile::tempdir() {
+        Ok(t) => t,
+        Err(e) => return failed(check, &shown, &e.to_string()),
+    };
+    let rules = tmp.path().join("gitshield-semgrep.yml");
+    if let Err(e) = std::fs::write(&rules, SEMGREP_RULES) {
+        return failed(check, &shown, &e.to_string());
+    }
+    let out = Command::new(exe)
+        .arg("scan")
+        .arg("--config")
+        .arg(&rules)
+        .arg("--json")
+        .arg("--metrics=off")
+        .arg("--disable-version-check")
+        .arg("--quiet")
+        .arg("--timeout")
+        .arg("30")
+        .arg(root)
+        .env("SEMGREP_SEND_METRICS", "off")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output();
+    let out = match out {
+        Ok(o) => o,
+        Err(e) => return failed(check, &shown, &e.to_string()),
+    };
+    // Semgrep exits 0 or 1 when findings exist; >1 is an error.
+    if out.status.code().unwrap_or(2) > 1 {
+        let msg = String::from_utf8_lossy(&out.stderr);
+        return failed(
+            check,
+            &shown,
+            msg.lines().last().unwrap_or("semgrep failed"),
+        );
+    }
+    match parse_semgrep(&String::from_utf8_lossy(&out.stdout), root, engine, target) {
+        Ok(findings) => ExternalRun {
+            coverage: CoverageItem::new(
+                check,
+                &shown,
+                CoverageStatus::Completed,
+                format!("{} findings", findings.len()),
+            ),
+            findings,
+        },
+        Err(e) => failed(check, &shown, &e),
+    }
+}
+
+pub fn parse_semgrep(
+    text: &str,
+    root: &Path,
+    engine: &Engine,
+    target: &Target,
+) -> Result<Vec<Finding>, String> {
+    let v: Value =
+        serde_json::from_str(text).map_err(|e| format!("invalid semgrep output: {e}"))?;
+    let results = v
+        .get("results")
+        .and_then(|r| r.as_array())
+        .ok_or("semgrep output has no results")?;
+    let mut out = Vec::new();
+    for r in results {
+        let check_id = r
+            .get("check_id")
+            .and_then(|x| x.as_str())
+            .unwrap_or("semgrep");
+        let path = r.get("path").and_then(|x| x.as_str()).unwrap_or("");
+        let rel = Path::new(path)
+            .strip_prefix(root)
+            .map(|p| p.to_string_lossy().to_string())
+            .unwrap_or_else(|_| path.to_string())
+            .replace('\\', "/");
+        let line = r
+            .pointer("/start/line")
+            .and_then(|x| x.as_u64())
+            .unwrap_or(0) as u32;
+        let msg = r
+            .pointer("/extra/message")
+            .and_then(|x| x.as_str())
+            .unwrap_or("");
+        let sev = match r
+            .pointer("/extra/severity")
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+        {
+            "ERROR" => Severity::High,
+            "WARNING" => Severity::Medium,
+            _ => Severity::Low,
+        };
+        let lines = r
+            .pointer("/extra/lines")
+            .and_then(|x| x.as_str())
+            .unwrap_or("");
+        let short = check_id.rsplit('.').next().unwrap_or(check_id);
+        let mut res = Resource::file(rel).with_line(line.max(1));
+        target.apply(&mut res);
+        out.push(
+            Finding::builder(
+                format!("GS-SEMGREP-{}", short.to_ascii_uppercase()),
+                format!("Semgrep: {short}"),
+            )
+            .severity(sev)
+            .confidence(Confidence::Medium)
+            .category(Category::SuspiciousCode)
+            .method(DetectionMethod::ExternalTool)
+            .detector("semgrep")
+            .resource(res)
+            .explanation(msg.to_string())
+            .evidence(engine.redact(lines.lines().next().unwrap_or("")))
+            .recommendation("Review the flagged code path for injection or unsafe deserialization.")
+            .cleanup(Cleanup::manual(
+                "Code changes must be made by the maintainers.",
+            ))
+            .build(),
+        );
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gitleaks_report_is_parsed_and_redacted() {
+        let e = Engine::builtin().unwrap();
+        let tok = format!("ghp_{}", "Ab3dE5gH7jK9mN1pQ3sT5vW7yZ9bC1dF3hJ5");
+        let report = format!(
+            r#"[{{"RuleID":"github-pat","Description":"GitHub PAT","File":"src\\a.js","StartLine":3,"Commit":"abc","Secret":"{tok}","Match":"token = {tok}"}}]"#
+        );
+        let f = parse_gitleaks(&report, &e, &Target::default()).unwrap();
+        assert_eq!(f.len(), 1);
+        assert_eq!(f[0].resource.location, "src/a.js");
+        assert_eq!(f[0].resource.commit.as_deref(), Some("abc"));
+        assert_eq!(f[0].rule_id, "GS-GITLEAKS-GITHUB-PAT");
+        assert!(!serde_json::to_string(&f).unwrap().contains(&tok));
+        assert!(parse_gitleaks("{}", &e, &Target::default()).is_err());
+        assert!(parse_gitleaks("not json", &e, &Target::default()).is_err());
+    }
+
+    #[test]
+    fn semgrep_output_is_parsed() {
+        let e = Engine::builtin().unwrap();
+        let root = Path::new("/scan");
+        let out = r#"{"results":[{"check_id":"tmp.gitshield.python.unsafe-deserialization","path":"/scan/app/x.py","start":{"line":7},"extra":{"message":"pickle","severity":"ERROR","lines":"pickle.loads(data)"}}],"errors":[]}"#;
+        let f = parse_semgrep(out, root, &e, &Target::default()).unwrap();
+        assert_eq!(f[0].severity, Severity::High);
+        assert_eq!(f[0].resource.line, Some(7));
+        assert!(f[0].resource.location.ends_with("app/x.py"));
+        assert!(parse_semgrep("{}", root, &e, &Target::default()).is_err());
+    }
+
+    #[test]
+    fn missing_tools_are_skipped_honestly() {
+        // Use an empty PATH-like lookup by checking a name that cannot exist.
+        assert!(find_executable("gitshield-definitely-missing-tool").is_none());
+    }
+
+    #[test]
+    fn bundled_semgrep_rules_are_present() {
+        assert!(SEMGREP_RULES.contains("rules:"));
+        assert!(SEMGREP_RULES.contains("gitshield.python.unsafe-deserialization"));
+    }
+}

@@ -8,6 +8,7 @@ pub mod archive;
 pub mod content;
 pub mod deps;
 pub mod detect;
+pub mod external;
 pub mod git;
 pub mod osv;
 pub mod rules;

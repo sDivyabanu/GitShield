@@ -1,0 +1,58 @@
+# GitShield bundled Semgrep rules. Run locally with --metrics=off; no rules are
+# downloaded from the Semgrep registry.
+rules:
+  - id: gitshield.python.subprocess-shell-true
+    languages: [python]
+    severity: WARNING
+    message: >-
+      subprocess called with shell=True and a non-literal command. If any part of
+      the command is attacker-controlled this is a command injection.
+    patterns:
+      - pattern-either:
+          - pattern: subprocess.$F($CMD, ..., shell=True, ...)
+      - pattern-not: subprocess.$F("...", ..., shell=True, ...)
+  - id: gitshield.python.os-system-dynamic
+    languages: [python]
+    severity: WARNING
+    message: os.system with a dynamically built command can lead to command injection.
+    patterns:
+      - pattern: os.system($CMD)
+      - pattern-not: os.system("...")
+  - id: gitshield.python.unsafe-deserialization
+    languages: [python]
+    severity: ERROR
+    message: >-
+      pickle/marshal deserialization of untrusted data executes arbitrary code.
+    pattern-either:
+      - pattern: pickle.loads(...)
+      - pattern: pickle.load(...)
+      - pattern: marshal.loads(...)
+  - id: gitshield.python.yaml-unsafe-load
+    languages: [python]
+    severity: WARNING
+    message: yaml.load without SafeLoader can construct arbitrary Python objects.
+    patterns:
+      - pattern: yaml.load(...)
+      - pattern-not: yaml.load(..., Loader=yaml.SafeLoader, ...)
+      - pattern-not: yaml.load(..., Loader=SafeLoader, ...)
+  - id: gitshield.js.child-process-dynamic
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: >-
+      child_process exec/execSync with a dynamically built command string can lead
+      to command injection; prefer execFile/spawn with an argument array.
+    patterns:
+      - pattern-either:
+          - pattern: $CP.exec($CMD, ...)
+          - pattern: $CP.execSync($CMD, ...)
+      - pattern-not: $CP.exec("...", ...)
+      - pattern-not: $CP.execSync("...", ...)
+  - id: gitshield.js.eval-dynamic
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: eval / new Function on dynamic input executes arbitrary code.
+    patterns:
+      - pattern-either:
+          - pattern: eval($X)
+          - pattern: new Function(..., $X)
+      - pattern-not: eval("...")
