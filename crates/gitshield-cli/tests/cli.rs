@@ -118,3 +118,40 @@ fn tokens_are_never_accepted_as_arguments() {
         e.cmd().args(&args).assert().code(2);
     }
 }
+
+#[test]
+fn init_creates_private_layout_without_credentials() {
+    let e = Env::new();
+    e.cmd().args(["init", "--offline"]).assert().success();
+    for d in ["state", "reports", "quarantine", "signatures"] {
+        assert!(e.home.path().join(d).is_dir(), "{d}");
+    }
+    let cfg = std::fs::read_to_string(e.home.path().join("config.toml")).unwrap();
+    assert!(cfg.contains("Credentials are never stored here"));
+    // Re-running keeps the valid configuration.
+    e.cmd()
+        .args(["init", "--offline"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("existing, valid"));
+    // Replacing requires confirmation.
+    e.cmd()
+        .args(["init", "--offline", "--force"])
+        .assert()
+        .code(2);
+    e.cmd()
+        .args(["init", "--offline", "--force", "--yes"])
+        .assert()
+        .success();
+}
+
+#[test]
+fn invalid_configuration_is_a_usage_error() {
+    let e = Env::new();
+    std::fs::write(e.home.path().join("config.toml"), "unknown_key = 1\n").unwrap();
+    e.cmd()
+        .args(["inspect", "directory", "."])
+        .assert()
+        .code(2)
+        .stderr(predicate::str::contains("hint:"));
+}
