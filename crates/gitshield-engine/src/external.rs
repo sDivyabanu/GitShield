@@ -73,6 +73,60 @@ pub fn relative_to_root(root: &Path, reported: &str) -> String {
     }
 }
 
+/// Remove ANSI escape sequences (colours, cursor movement) from tool output
+/// so error messages stay readable in reports and CI annotations.
+pub fn strip_ansi(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c != '\u{1b}' {
+            out.push(c);
+            continue;
+        }
+        match chars.peek() {
+            // CSI: ESC [ parameters... final byte in @..~
+            Some('[') => {
+                chars.next();
+                for f in chars.by_ref() {
+                    if ('@'..='~').contains(&f) {
+                        break;
+                    }
+                }
+            }
+            // OSC: ESC ] ... terminated by BEL or ESC \
+            Some(']') => {
+                chars.next();
+                while let Some(f) = chars.next() {
+                    if f == '\u{7}' {
+                        break;
+                    }
+                    if f == '\u{1b}' && chars.peek() == Some(&'\\') {
+                        chars.next();
+                        break;
+                    }
+                }
+            }
+            // Other two-character escapes.
+            Some(_) => {
+                chars.next();
+            }
+            None => {}
+        }
+    }
+    out
+}
+
+/// The most useful line of a tool's error output: the last non-empty line,
+/// without escape sequences.
+fn tool_error(stderr: &[u8], fallback: &str) -> String {
+    let text = strip_ansi(&String::from_utf8_lossy(stderr));
+    text.lines()
+        .map(str::trim)
+        .rfind(|l| !l.is_empty())
+        .unwrap_or(fallback)
+        .to_string()
+}
+
 /// Result of running an external tool.
 pub struct ExternalRun {
     pub findings: Vec<Finding>,
@@ -177,12 +231,7 @@ pub fn run_gitleaks(
         Err(e) => return failed(check, &shown, &e.to_string()),
     };
     if !out.status.success() {
-        let msg = String::from_utf8_lossy(&out.stderr);
-        return failed(
-            check,
-            &shown,
-            msg.lines().last().unwrap_or("gitleaks failed"),
-        );
+        return failed(check, &shown, &tool_error(&out.stderr, "gitleaks failed"));
     }
     let text = std::fs::read_to_string(&report).unwrap_or_else(|_| "[]".into());
     match parse_gitleaks(&text, root, engine, target) {
@@ -311,12 +360,7 @@ pub fn run_semgrep(root: &Path, label: &str, engine: &Engine, target: &Target) -
     };
     // Semgrep exits 0 or 1 when findings exist; >1 is an error.
     if out.status.code().unwrap_or(2) > 1 {
-        let msg = String::from_utf8_lossy(&out.stderr);
-        return failed(
-            check,
-            &shown,
-            msg.lines().last().unwrap_or("semgrep failed"),
-        );
+        return failed(check, &shown, &tool_error(&out.stderr, "semgrep failed"));
     }
     match parse_semgrep(&String::from_utf8_lossy(&out.stdout), root, engine, target) {
         Ok(findings) => ExternalRun {
