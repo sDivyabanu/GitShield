@@ -345,6 +345,31 @@ mod tests {
     }
 
     #[test]
+    fn informational_advisories_are_not_reported_as_vulnerabilities() {
+        let mut server = mockito::Server::new();
+        let _batch = server
+            .mock("POST", "/v1/querybatch")
+            .with_body(r#"{"results":[{"vulns":[{"id":"RUSTSEC-2026-0001"}]}]}"#)
+            .create();
+        let _detail = server
+            .mock("GET", "/v1/vulns/RUSTSEC-2026-0001")
+            .with_body(
+                r#"{"summary":"a is unmaintained",
+                  "affected":[{"package":{"name":"a"},"database_specific":{"informational":"unmaintained"},
+                  "ranges":[{"type":"SEMVER","events":[{"introduced":"0.0.0-0"}]}]}]}"#,
+            )
+            .create();
+        let client = OsvClient::new(Some(&server.url()));
+        let f = client.findings(&[pkg("a")], &Target::default()).unwrap();
+        assert_eq!(f.len(), 1);
+        assert_eq!(f[0].rule_id, "GS-OSV-ADVISORY");
+        assert_eq!(f[0].severity, Severity::Low);
+        assert_eq!(f[0].category, Category::Dependency);
+        assert!(f[0].title.contains("unmaintained"));
+        assert!(!f[0].title.contains("vulnerable"));
+    }
+
+    #[test]
     fn request_contains_only_coordinates() {
         let mut server = mockito::Server::new();
         let m = server
