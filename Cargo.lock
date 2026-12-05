@@ -461,6 +461,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "gitshield-github"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "chrono",
+ "flate2",
+ "gitshield-core",
+ "gitshield-engine",
+ "mockito",
+ "regex",
+ "serde",
+ "serde_json",
+ "similar",
+ "tar",
+ "tempfile",
+ "thiserror",
+ "ureq",
+]
+
+[[package]]
 name = "gitshield-machine"
 version = "0.1.0"
 dependencies = [

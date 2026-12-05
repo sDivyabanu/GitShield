@@ -1,0 +1,95 @@
+# GitShield central account auditor.
+# Installed into a private `gitshield-security` repository by
+# `gitshield protect install --central`. Audits the account and scans every
+# owned repository on a schedule, then uploads the report as an artifact.
+#
+# Requires one encrypted Actions secret, GITSHIELD_AUDIT_TOKEN: a fine-grained
+# personal access token with READ-ONLY access to all repositories
+# (Administration, Contents, Metadata, Webhooks, Actions: read). Add it with:
+#   gh secret set GITSHIELD_AUDIT_TOKEN --repo <owner>/gitshield-security
+# (the value is read from a prompt, never from the command line).
+name: GitShield account audit
+
+on:
+  schedule:
+    - cron: "41 4 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gitshield-audit
+  cancel-in-progress: false
+
+jobs:
+  audit:
+    name: Account audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    env:
+      GITSHIELD_REF: __GITSHIELD_SHA__
+      GITSHIELD_REPOSITORY: __GITSHIELD_REPO__
+    steps:
+      - name: Check out GitShield
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: __GITSHIELD_REPO__
+          ref: __GITSHIELD_SHA__ # __GITSHIELD_LABEL__
+          path: gitshield-src
+          persist-credentials: false
+
+      - name: Cache GitShield build
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ${{ runner.temp }}/gitshield-target
+          key: gitshield-${{ runner.os }}-__GITSHIELD_SHA__
+
+      - name: Build GitShield
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/gitshield-target
+        run: |
+          rustup toolchain install stable --profile minimal
+          cargo build --release --locked -p gitshield-cli --manifest-path gitshield-src/Cargo.toml
+          echo "GITSHIELD_BIN=$CARGO_TARGET_DIR/release/gitshield" >> "$GITHUB_ENV"
+
+      - name: Audit account and repositories
+        id: audit
+        env:
+          GITSHIELD_GITHUB_TOKEN: ${{ secrets.GITSHIELD_AUDIT_TOKEN }}
+          REPORT_DIR: ${{ runner.temp }}/gitshield-reports
+        run: |
+          if [ -z "$GITSHIELD_GITHUB_TOKEN" ]; then
+            echo "::error::The GITSHIELD_AUDIT_TOKEN secret is not set. See the comment at the top of this workflow."
+            exit 1
+          fi
+          set +e
+          "$GITSHIELD_BIN" inspect account --ci --scan-repositories --format both --output "$REPORT_DIR"
+          code=$?
+          set -e
+          echo "exit-code=$code" >> "$GITHUB_OUTPUT"
+
+      - name: Upload report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: gitshield-account-audit-${{ github.run_id }}
+          path: ${{ runner.temp }}/gitshield-reports
+          retention-days: 30
+          if-no-files-found: warn
+
+      - name: Result
+        env:
+          CODE: ${{ steps.audit.outputs.exit-code }}
+        run: |
+          case "$CODE" in
+            0) echo "No blocking findings." ;;
+            10) echo "::error::The audit found blocking issues. Download the report artifact."; exit 1 ;;
+            11) echo "::warning::The audit was incomplete; see the coverage section of the report." ;;
+            *) echo "::error::GitShield failed (exit code $CODE)."; exit 1 ;;
+          esac
