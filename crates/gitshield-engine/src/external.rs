@@ -12,6 +12,7 @@ use gitshield_core::{
     Resource, Severity,
 };
 use serde_json::Value;
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -85,6 +86,46 @@ fn skipped(check: &str, target: &str, why: &str) -> ExternalRun {
     }
 }
 
+/// The Gitleaks configuration GitShield always uses: Gitleaks' own default
+/// rules. Passing it explicitly stops Gitleaks from loading a `.gitleaks.toml`
+/// from the scanned repository, which a pull request could otherwise use to
+/// allowlist its own secrets or to break the scan.
+pub const GITLEAKS_CONFIG: &str =
+    "# Written by GitShield: Gitleaks default rules only.\n[extend]\nuseDefault = true\n";
+
+/// Command-line arguments for Gitleaks. `config` is GitShield's own config
+/// file and `ignore_dir` an empty directory, so neither the repository's
+/// `.gitleaks.toml` nor its `.gitleaksignore` is consulted.
+pub fn gitleaks_args(
+    history: bool,
+    root: &Path,
+    report: &Path,
+    config: &Path,
+    ignore_dir: &Path,
+) -> Vec<OsString> {
+    let mut args: Vec<OsString> = [
+        if history { "git" } else { "dir" },
+        "--no-banner",
+        "--no-color",
+        "--redact",
+        "--exit-code",
+        "0",
+        "--report-format",
+        "json",
+    ]
+    .iter()
+    .map(OsString::from)
+    .collect();
+    args.push("--report-path".into());
+    args.push(report.into());
+    args.push("--config".into());
+    args.push(config.into());
+    args.push("--gitleaks-ignore-path".into());
+    args.push(ignore_dir.into());
+    args.push(root.into());
+    args
+}
+
 /// Run Gitleaks against a directory (`history = false`) or Git history.
 ///
 /// `label` is how the scanned target is shown in the report (for example
@@ -115,17 +156,19 @@ pub fn run_gitleaks(
         Err(e) => return failed(check, &shown, &e.to_string()),
     };
     let report = tmp.path().join("gitleaks.json");
+    let config = tmp.path().join("gitshield-gitleaks.toml");
+    let ignore_dir = tmp.path().join("no-ignore-file");
+    if let Err(e) =
+        std::fs::write(&config, GITLEAKS_CONFIG).and_then(|_| std::fs::create_dir(&ignore_dir))
+    {
+        return failed(check, &shown, &e.to_string());
+    }
     let mut cmd = Command::new(exe);
-    cmd.arg(if history { "git" } else { "dir" })
-        .arg("--no-banner")
-        .arg("--redact")
-        .arg("--exit-code")
-        .arg("0")
-        .arg("--report-format")
-        .arg("json")
-        .arg("--report-path")
-        .arg(&report)
-        .arg(root)
+    cmd.args(gitleaks_args(history, root, &report, &config, &ignore_dir))
+        // Environment overrides would take precedence over the repository
+        // file but not over --config; remove them anyway for clarity.
+        .env_remove("GITLEAKS_CONFIG")
+        .env_remove("GITLEAKS_CONFIG_TOML")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped());
