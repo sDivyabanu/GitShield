@@ -6,9 +6,12 @@
 
 pub mod content;
 pub mod deps;
+pub mod detect;
 pub mod rules;
 pub mod secrets;
 pub mod workflow;
+
+pub use detect::{Engine, FileInput};
 
 use gitshield_core::Resource;
 
