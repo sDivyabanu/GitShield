@@ -476,6 +476,36 @@ mod tests {
     }
 
     #[test]
+    fn gitleaks_never_reads_repository_configuration() {
+        let args = gitleaks_args(
+            false,
+            Path::new("repo"),
+            Path::new("/t/report.json"),
+            Path::new("/t/gitshield-gitleaks.toml"),
+            Path::new("/t/no-ignore-file"),
+        );
+        let args: Vec<String> = args
+            .iter()
+            .map(|a| a.to_string_lossy().replace('\\', "/"))
+            .collect();
+        let after = |flag: &str| {
+            let i = args.iter().position(|a| a == flag).unwrap();
+            args[i + 1].clone()
+        };
+        assert_eq!(args[0], "dir");
+        assert_eq!(after("--config"), "/t/gitshield-gitleaks.toml");
+        assert_eq!(after("--gitleaks-ignore-path"), "/t/no-ignore-file");
+        assert_eq!(args.last().unwrap(), "repo");
+        assert!(args.contains(&"--no-color".to_string()));
+        assert!(args.contains(&"--redact".to_string()));
+        // The config extends Gitleaks' defaults and adds no allowlist.
+        assert!(GITLEAKS_CONFIG.contains("useDefault = true"));
+        assert!(!GITLEAKS_CONFIG.contains("allowlist"));
+        let parsed: toml::Value = toml::from_str(GITLEAKS_CONFIG).unwrap();
+        assert_eq!(parsed["extend"]["useDefault"].as_bool(), Some(true));
+    }
+
+    #[test]
     fn semgrep_output_is_parsed() {
         let e = Engine::builtin().unwrap();
         let root = Path::new("/scan");
