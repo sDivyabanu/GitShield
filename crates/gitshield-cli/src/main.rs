@@ -1,7 +1,11 @@
 //! `gitshield` — protect every commit, secure every repository.
 
+mod ci;
 mod cmd_init;
+mod cmd_inspect;
+mod context;
 mod error;
+mod summary;
 mod ui;
 
 use clap::{Parser, Subcommand};
@@ -36,6 +40,11 @@ pub struct Cli {
 pub enum Command {
     /// Set up GitShield's data directory and configuration, and check prerequisites.
     Init(cmd_init::InitArgs),
+    /// Run a one-time inspection (machine, account, repository, directory, everything).
+    Inspect {
+        #[command(subcommand)]
+        target: cmd_inspect::InspectCommand,
+    },
     /// Show version information.
     Version,
 }
@@ -44,6 +53,10 @@ fn run(cli: Cli) -> CliResult {
     let mut ui = Ui::new(cli.quiet, false, cli.yes);
     match cli.command {
         Command::Init(a) => cmd_init::run(&mut ui, a),
+        Command::Inspect { target } => {
+            ui.ci = target.is_ci();
+            cmd_inspect::run(&mut ui, target)
+        }
         Command::Version => {
             cmd_init::version();
             Ok(code::OK)
