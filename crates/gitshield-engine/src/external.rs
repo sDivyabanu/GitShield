@@ -419,6 +419,20 @@ mod tests {
     }
 
     #[test]
+    fn coverage_shows_the_label_not_the_temporary_path() {
+        let e = Engine::builtin().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let tmp = dir.path().display().to_string();
+        for run in [
+            run_gitleaks(dir.path(), "owner/repo", false, &e, &Target::default()),
+            run_semgrep(dir.path(), "owner/repo", &e, &Target::default()),
+        ] {
+            assert_eq!(run.coverage.target, "owner/repo");
+            assert!(!run.coverage.detail.contains(&tmp));
+        }
+    }
+
+    #[test]
     fn semgrep_output_is_parsed() {
         let e = Engine::builtin().unwrap();
         let root = Path::new("/scan");
