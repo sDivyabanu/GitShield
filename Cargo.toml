@@ -4,6 +4,7 @@ members = [
     "crates/gitshield-core",
     "crates/gitshield-engine",
     "crates/gitshield-report",
+    "crates/gitshield-machine",
 ]
 
 [workspace.package]
