@@ -83,3 +83,8 @@ checks that ran, the ones that ran partially, and the ones that did not run.
   reported as skipped.
 - A GitHub outage or a failed download of the GitShield source makes the
   check fail. It does not pass.
+- Some suppression mechanisms of the external tools still apply to the
+  scanned code. Gitleaks honours inline `gitleaks:allow` comments, and
+  Semgrep honours a `.semgrepignore` file in the scanned directory.
+  GitShield's built-in rules ignore both, so a suppressed secret or pattern
+  is still reported if a built-in rule covers it.

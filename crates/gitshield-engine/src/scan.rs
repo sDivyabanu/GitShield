@@ -172,8 +172,8 @@ pub fn scan_directory(engine: &Engine, root: &Path, opts: &DirectoryScanOptions)
     // 5. External tools.
     if opts.external_tools {
         for run in [
-            external::run_gitleaks(root, false, engine, &opts.tree.target),
-            external::run_semgrep(root, engine, &opts.tree.target),
+            external::run_gitleaks(root, &label, false, engine, &opts.tree.target),
+            external::run_semgrep(root, &label, engine, &opts.tree.target),
         ] {
             report.add_coverage(run.coverage);
             report.add_findings(run.findings);
