@@ -86,13 +86,23 @@ fn skipped(check: &str, target: &str, why: &str) -> ExternalRun {
 }
 
 /// Run Gitleaks against a directory (`history = false`) or Git history.
-pub fn run_gitleaks(root: &Path, history: bool, engine: &Engine, target: &Target) -> ExternalRun {
+///
+/// `label` is how the scanned target is shown in the report (for example
+/// `owner/repo`); `root` is where its files are on disk, often a temporary
+/// directory whose path must not leak into shareable reports.
+pub fn run_gitleaks(
+    root: &Path,
+    label: &str,
+    history: bool,
+    engine: &Engine,
+    target: &Target,
+) -> ExternalRun {
     let check = if history {
         "gitleaks (git history)"
     } else {
         "gitleaks (files)"
     };
-    let shown = root.display().to_string();
+    let shown = label.to_string();
     let Some(exe) = find_executable("gitleaks") else {
         return skipped(
             check,
@@ -216,10 +226,11 @@ pub fn parse_gitleaks(
     Ok(out)
 }
 
-/// Run Semgrep with GitShield's bundled rules.
-pub fn run_semgrep(root: &Path, engine: &Engine, target: &Target) -> ExternalRun {
+/// Run Semgrep with GitShield's bundled rules. See [`run_gitleaks`] for
+/// `root` and `label`.
+pub fn run_semgrep(root: &Path, label: &str, engine: &Engine, target: &Target) -> ExternalRun {
     let check = "semgrep (bundled rules)";
-    let shown = root.display().to_string();
+    let shown = label.to_string();
     let Some(exe) = find_executable("semgrep") else {
         return skipped(
             check,
