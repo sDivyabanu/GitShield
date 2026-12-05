@@ -1,0 +1,303 @@
+# GitShield static-analysis rules.
+#
+# Each rule is an explainable heuristic: a regular expression applied line by
+# line to text files in the listed file groups. Heuristics never produce
+# "confirmed" confidence; only signatures do.
+#
+# Fields:
+#   id, title, severity, confidence, category, pattern, files, explanation,
+#   recommendation
+#   signal = true      -> the rule is not reported on its own; it only feeds
+#                         the combination rules at the bottom of this file.
+#   exclude = [globs]  -> paths where the rule is not applied.
+#
+# File groups: script, code, config, workflow, manifest, text, any.
+
+[meta]
+name = "gitshield-static-rules"
+version = "2026.12.0"
+
+[[rule]]
+id = "GS-SC-PIPE-SHELL"
+title = "Remote script piped directly into a shell"
+severity = "medium"
+confidence = "medium"
+category = "suspicious-code"
+files = ["script", "workflow", "manifest", "config"]
+pattern = '''(?i)\b(curl|wget)\b[^\n|;]{0,300}\|\s*(sudo\s+)?(ba|z|da|k)?sh\b'''
+explanation = "Downloads code from the network and executes it immediately without integrity verification. This is a common malware delivery technique and a supply-chain risk even when the source is legitimate."
+recommendation = "Download the script, verify a pinned checksum or signature, review it, then execute it."
+
+[[rule]]
+id = "GS-SC-PS-CRADLE"
+title = "PowerShell download-and-execute cradle"
+severity = "high"
+confidence = "high"
+category = "suspicious-code"
+files = ["script", "workflow", "manifest", "config", "code"]
+pattern = '''(?i)(\biex\b|invoke-expression)[\s(]+[^\n]{0,80}(downloadstring|downloaddata|\biwr\b|invoke-webrequest|\birm\b|invoke-restmethod|net\.webclient)'''
+explanation = "Downloads text from the network and evaluates it as PowerShell code in memory. This pattern is used by many Windows malware droppers."
+recommendation = "Do not run this script. Identify where it came from and quarantine it if it was not written by your team."
+
+[[rule]]
+id = "GS-SC-PS-ENCODED"
+title = "PowerShell encoded command"
+severity = "high"
+confidence = "high"
+category = "suspicious-code"
+files = ["script", "workflow", "manifest", "config", "code", "text"]
+pattern = '''(?i)\b(powershell|pwsh)(\.exe)?\b[^\n]{0,120}\s[-/](e|ec|en|enc|enco|encod|encode|encoded|encodedc|encodedcommand)\s+['"]?[A-Za-z0-9+/=]{40,}'''
+explanation = "Runs a base64-encoded PowerShell command, which hides what is executed from casual review and from simple logging."
+recommendation = "Decode the command offline (never execute it) and review it. Legitimate tooling rarely needs encoded commands."
+
+[[rule]]
+id = "GS-SC-JS-EVAL-DECODE"
+title = "JavaScript evaluates decoded data"
+severity = "high"
+confidence = "medium"
+category = "suspicious-code"
+files = ["code", "script", "manifest"]
+pattern = '''\b(eval|Function)\s*\(\s*(atob|Buffer\.from|unescape|decodeURIComponent|require\(['"]zlib['"]\))\s*\('''
+explanation = "Decodes an embedded payload and executes it with eval/Function. Obfuscated loaders in malicious npm packages commonly use this pattern."
+recommendation = "Review the decoded payload offline. Remove the code if its origin cannot be explained."
+
+[[rule]]
+id = "GS-SC-PY-EXEC-DECODE"
+title = "Python executes decoded data"
+severity = "high"
+confidence = "high"
+category = "suspicious-code"
+files = ["code", "script"]
+pattern = '''\b(exec|eval)\s*\(\s*(base64\.b64decode|base64\.b85decode|zlib\.decompress|codecs\.decode|bytes\.fromhex|marshal\.loads|__import__\(['"]base64['"]\))'''
+explanation = "Decodes an embedded payload and executes it as Python code. Malicious PyPI packages commonly use this to hide their behaviour."
+recommendation = "Review the decoded payload offline and remove the code if its origin cannot be explained."
+
+[[rule]]
+id = "GS-SC-REVSHELL-DEVTCP"
+title = "Reverse shell via /dev/tcp"
+severity = "critical"
+confidence = "high"
+category = "suspicious-code"
+files = ["script", "code", "workflow", "manifest", "config"]
+pattern = '''(ba)?sh\s+-i\s*[>&]+\s*/dev/(tcp|udp)/'''
+explanation = "Connects an interactive shell to a remote host, giving that host full command execution."
+recommendation = "Treat the system that ran this as compromised. Quarantine the file and investigate."
+
+[[rule]]
+id = "GS-SC-REVSHELL-NC"
+title = "Netcat executing a shell"
+severity = "high"
+confidence = "high"
+category = "suspicious-code"
+files = ["script", "code", "workflow", "manifest", "config"]
+pattern = '''\b(nc|ncat|netcat)\b[^\n]{0,80}\s-(e|c)\s+(/bin/)?(ba|z)?sh\b'''
+explanation = "Uses netcat to expose a shell over the network (bind or reverse shell)."
+recommendation = "Remove the command and investigate why it is present."
+
+[[rule]]
+id = "GS-SC-EXFIL-ENDPOINT"
+title = "Known data-collection endpoint"
+severity = "medium"
+confidence = "medium"
+category = "network"
+files = ["script", "code", "workflow", "manifest", "config"]
+pattern = '''(?i)https?://(discord(app)?\.com/api/webhooks/|webhook\.site/|[a-z0-9-]+\.requestcatcher\.com|[a-z0-9-]+\.oast\.(fun|me|pro|live|site|online)|[a-z0-9-]+\.pipedream\.net|[a-z0-9-]+\.ngrok(-free)?\.(io|app)|api\.telegram\.org/bot|[a-z0-9-]+\.burpcollaborator\.net|pastebin\.com/raw/)'''
+explanation = "References a service that is frequently used to receive exfiltrated data or to stage payloads. Legitimate integrations exist, so this is suspicious rather than conclusive."
+recommendation = "Confirm the integration is intentional and owned by your team."
+
+[[rule]]
+id = "GS-SC-CRED-ACCESS"
+title = "Access to credential stores"
+severity = "low"
+confidence = "low"
+category = "suspicious-code"
+signal = true
+files = ["script", "code", "manifest"]
+pattern = '''(?i)(\.ssh[/\\]+id_(rsa|ed25519|ecdsa|dsa)\b|\.aws[/\\]+credentials|\.git-credentials|\.docker[/\\]+config\.json|Login Data|Local State|\.kube[/\\]+config|wallet\.dat|Local Storage[/\\]+leveldb|\.config[/\\]+gh[/\\]+hosts\.yml|keychain|\.npmrc)'''
+explanation = "Reads files that hold credentials (SSH keys, cloud credentials, browser password stores, token caches)."
+recommendation = "Confirm why this code needs access to credential files."
+
+[[rule]]
+id = "GS-SC-ENV-HARVEST"
+title = "Collects all environment variables"
+severity = "low"
+confidence = "low"
+category = "suspicious-code"
+signal = true
+files = ["script", "code", "manifest", "workflow"]
+pattern = '''(?i)(JSON\.stringify\(\s*process\.env\s*\)|Object\.(entries|keys)\(\s*process\.env\s*\)|dict\(\s*os\.environ\s*\)|os\.environ\.copy\(\)|\bprintenv\b|Get-ChildItem\s+env:|toJSON\(\s*secrets\s*\))'''
+explanation = "Collects the whole environment, which usually contains tokens and credentials."
+recommendation = "Collect only the specific variables the code needs."
+
+[[rule]]
+id = "GS-SC-NETWORK-SEND"
+title = "Sends data over the network"
+severity = "info"
+confidence = "low"
+category = "network"
+signal = true
+files = ["script", "code", "manifest", "workflow"]
+pattern = '''(?i)(\bfetch\s*\(|axios\.(post|put)|https?\.request\s*\(|requests\.(post|put)\s*\(|urllib\.request|invoke-webrequest|invoke-restmethod|\bcurl\b[^\n]{0,200}(-d|--data|-F|--form|-T|--upload-file)\b|\bwget\b[^\n]{0,200}--post-(data|file)|XMLHttpRequest|net\.connect\s*\(|socket\.connect\s*\()'''
+explanation = "Sends data to a remote endpoint."
+recommendation = "Confirm the destination."
+
+[[rule]]
+id = "GS-SC-WIN-RUNKEY"
+title = "Adds a Windows Run-key autostart entry"
+severity = "medium"
+confidence = "medium"
+category = "persistence"
+files = ["script", "code", "manifest", "workflow"]
+pattern = '''(?i)(reg(\.exe)?\s+add\s+[^\n]*\\currentversion\\run(once)?\b|new-itemproperty\s+[^\n]*\\currentversion\\run(once)?\b|\\currentversion\\run(once)?['"]?\s*,)'''
+explanation = "Configures a program to start automatically at logon, a common malware persistence mechanism."
+recommendation = "Confirm the autostart entry is expected; developer tooling rarely needs to add one."
+
+[[rule]]
+id = "GS-SC-DEFENDER-TAMPER"
+title = "Disables or weakens Microsoft Defender"
+severity = "high"
+confidence = "high"
+category = "suspicious-code"
+files = ["script", "code", "manifest", "workflow", "config"]
+pattern = '''(?i)(set-mppreference\s+[^\n]*-disable(realtimemonitoring|behaviormonitoring|ioavprotection|scriptscanning|blockatfirstseen)\s+(\$true|1)|add-mppreference\s+[^\n]*-exclusion(path|process|extension))'''
+explanation = "Turns off Defender protection or adds exclusions. Malware does this before dropping payloads."
+recommendation = "Do not run this code. Review Defender exclusions on machines where it ran."
+
+[[rule]]
+id = "GS-SC-LOLBIN"
+title = "Abuse of a built-in Windows binary to fetch or run code"
+severity = "high"
+confidence = "high"
+category = "suspicious-code"
+files = ["script", "code", "manifest", "workflow", "config", "text"]
+pattern = '''(?i)(\bmshta(\.exe)?\s+['"]?(https?:|vbscript:|javascript:)|\bregsvr32(\.exe)?\s+[^\n]*/i:\s*https?:|\brundll32(\.exe)?\s+[^\n]*javascript:|\bcertutil(\.exe)?\s+[^\n]*-urlcache\b[^\n]*\s-f\b|\bbitsadmin(\.exe)?\s+[^\n]*/transfer\b)'''
+explanation = "Uses a signed Windows binary (mshta, regsvr32, rundll32, certutil, bitsadmin) to download or execute remote code, a technique for evading application allow-listing."
+recommendation = "Treat as malicious unless your team can explain it."
+
+[[rule]]
+id = "GS-SC-LONG-BASE64"
+title = "Large embedded base64 blob"
+severity = "low"
+confidence = "low"
+category = "suspicious-code"
+files = ["code", "script"]
+exclude = ["**/*.min.js", "**/*.map", "**/*.svg", "**/*lock*", "**/*.snap"]
+pattern = '''[A-Za-z0-9+/]{1000,}={0,2}'''
+explanation = "Contains a very long base64 string. Payloads are often hidden this way, but fonts, images and test data are also embedded like this."
+recommendation = "Check what the blob decodes to (offline)."
+
+[[rule]]
+id = "GS-SC-HEX-ESCAPES"
+title = "Dense hex-escaped string"
+severity = "medium"
+confidence = "low"
+category = "suspicious-code"
+files = ["code", "script"]
+exclude = ["**/*.min.js", "**/*.map"]
+pattern = '''(\\x[0-9a-fA-F]{2}){60,}'''
+explanation = "Contains a long hex-escaped string, a common obfuscation for shellcode or hidden commands."
+recommendation = "Decode the string offline and review it."
+
+[[rule]]
+id = "GS-SC-CHARCODE-CHAIN"
+title = "String built from character codes"
+severity = "medium"
+confidence = "medium"
+category = "suspicious-code"
+files = ["code", "script"]
+exclude = ["**/*.min.js", "**/*.map"]
+pattern = '''String\.fromCharCode\(\s*(\d{2,3}\s*,\s*){25,}'''
+explanation = "Builds a long string from numeric character codes, an obfuscation technique used to hide URLs and commands."
+recommendation = "Decode the character codes offline and review the result."
+
+[[rule]]
+id = "GS-SC-JS-OBFUSCATOR"
+title = "Output of a JavaScript obfuscator"
+severity = "medium"
+confidence = "medium"
+category = "suspicious-code"
+files = ["code"]
+exclude = ["**/*.min.js", "**/*.map", "**/dist/**", "**/vendor/**"]
+pattern = '''\b_0x[0-9a-f]{4,6}\s*=\s*_0x[0-9a-f]{4,6}\b'''
+explanation = "Uses identifier patterns produced by JavaScript obfuscators. Source code in a repository is rarely obfuscated; malicious packages often are."
+recommendation = "Find the unobfuscated source. Do not run code you cannot read."
+
+[[rule]]
+id = "GS-SC-CHILD-PROC-DOWNLOAD"
+title = "Node.js spawns a downloader or shell"
+severity = "medium"
+confidence = "medium"
+category = "suspicious-code"
+files = ["code", "manifest"]
+pattern = '''(?i)(child_process|execSync|spawnSync|\bexec\()[^\n]{0,200}\b(curl|wget|powershell|pwsh|bitsadmin|certutil)\b'''
+explanation = "Node.js code launches a downloader or PowerShell, a common stage in malicious install scripts."
+recommendation = "Review what is downloaded and executed."
+
+[[rule]]
+id = "GS-SC-MINER"
+title = "Cryptocurrency mining indicator"
+severity = "high"
+confidence = "medium"
+category = "suspicious-code"
+files = ["script", "code", "config", "manifest", "workflow"]
+pattern = '''(?i)(stratum\+(tcp|ssl)://|\bxmrig\b|\bcryptonight\b|minexmr\.com|nanopool\.org|supportxmr\.com)'''
+explanation = "References a mining pool or miner. Unauthorized miners are a common payload of compromised packages and CI pipelines."
+recommendation = "Remove the miner and investigate how it was introduced."
+
+[[rule]]
+id = "GS-SC-VSCODE-AUTORUN"
+title = "VS Code task runs automatically when the folder opens"
+severity = "medium"
+confidence = "high"
+category = "configuration"
+files = ["config"]
+paths = ["**/.vscode/tasks.json"]
+pattern = '''"runOn"\s*:\s*"folderOpen"'''
+explanation = "A VS Code task in this repository runs automatically when the folder is opened. Malicious repositories use this to execute code on developers' machines as soon as they open the project."
+recommendation = "Review the task command. Keep VS Code workspace trust enabled so untrusted folders cannot run tasks."
+
+[[rule]]
+id = "GS-SC-TMP-EXEC"
+title = "Executes a file dropped in a temporary directory"
+severity = "medium"
+confidence = "low"
+category = "suspicious-code"
+files = ["script", "manifest", "workflow"]
+pattern = '''(?i)(/tmp/|%temp%|\$env:temp)[^\s'"]*\s*(&&|;)\s*(chmod\s+\+x|\./|start-process|cmd\s+/c)'''
+explanation = "Writes a file into a temporary directory and runs it, which is typical of droppers."
+recommendation = "Confirm what is executed and from where."
+
+# ------------------------------------------------------------------------------
+# Combination rules: reported when every listed rule matched in the same file.
+# They express behaviour that is far more suspicious together than apart.
+# ------------------------------------------------------------------------------
+
+[[combination]]
+id = "GS-SC-COMBO-CRED-EXFIL"
+title = "Reads credentials and sends data over the network"
+severity = "high"
+confidence = "high"
+category = "suspicious-code"
+requires = ["GS-SC-CRED-ACCESS", "GS-SC-NETWORK-SEND"]
+explanation = "The same file reads credential stores and sends data to a remote endpoint. This is the core behaviour of credential-stealing malware."
+recommendation = "Quarantine or remove the file, then rotate every credential stored on the machines where it ran."
+
+[[combination]]
+id = "GS-SC-COMBO-ENV-EXFIL"
+title = "Collects the environment and sends data over the network"
+severity = "high"
+confidence = "medium"
+category = "suspicious-code"
+requires = ["GS-SC-ENV-HARVEST", "GS-SC-NETWORK-SEND"]
+explanation = "The same file gathers all environment variables (which often contain tokens) and sends data to a remote endpoint."
+recommendation = "Review the destination. Rotate tokens that were present in environments where this ran."
+
+[[combination]]
+id = "GS-SC-COMBO-OBFUSCATED-EXEC"
+title = "Obfuscated payload combined with dynamic execution"
+severity = "high"
+confidence = "high"
+category = "suspicious-code"
+requires = ["GS-SC-LONG-BASE64", "GS-SC-JS-EVAL-DECODE"]
+explanation = "A large encoded blob is decoded and executed in the same file."
+recommendation = "Do not execute the file. Decode the payload offline for analysis."
