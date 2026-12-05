@@ -7,6 +7,7 @@
 pub mod content;
 pub mod rules;
 pub mod secrets;
+pub mod workflow;
 
 use gitshield_core::Resource;
 
