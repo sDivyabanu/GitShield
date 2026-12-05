@@ -2,8 +2,9 @@
 //!
 //! Score = Σ severity_weight × confidence_factor over all findings, capped at
 //! 100. Every contribution is recorded so reports can show *why* a score is
-//! what it is. A score of 0 means "no findings were observed by the checks that
-//! ran" — never "secure".
+//! what it is. The risk level never exceeds the most severe finding (except
+//! that confirmed malware is always critical). A score of 0 means "no findings
+//! were observed by the checks that ran" — never "secure".
 
 use crate::finding::{Confidence, Finding, Severity};
 use serde::{Deserialize, Serialize};
@@ -121,6 +122,16 @@ pub fn risk_summary(findings: &[Finding]) -> RiskSummary {
         40..=69 => RiskLevel::High,
         _ => RiskLevel::Critical,
     };
+    // Many minor findings add up in the score, but must not be presented as a
+    // worse risk than the most severe finding itself.
+    let ceiling = match findings.iter().map(|f| f.severity).max() {
+        Some(Severity::Critical) => RiskLevel::Critical,
+        Some(Severity::High) => RiskLevel::High,
+        Some(Severity::Medium) => RiskLevel::Moderate,
+        Some(Severity::Low) => RiskLevel::Low,
+        Some(Severity::Info) | None => RiskLevel::NoneObserved,
+    };
+    level = level.min(ceiling);
     if confirmed > 0 {
         level = RiskLevel::Critical;
     }
