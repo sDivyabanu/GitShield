@@ -273,6 +273,64 @@ mod tests {
     }
 
     #[test]
+    fn ignore_paths_apply_to_history_findings() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path();
+        let git = |args: &[&str]| {
+            let o = std::process::Command::new("git")
+                .args([
+                    "-c",
+                    "commit.gpgsign=false",
+                    "-c",
+                    "core.hooksPath=.nohooks",
+                ])
+                .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+                .args(args)
+                .current_dir(p)
+                .output()
+                .unwrap();
+            assert!(o.status.success());
+        };
+        git(&["init", "-q"]);
+        std::fs::create_dir_all(p.join("fixtures")).unwrap();
+        let token = format!("ghp_{}", "Zx9Cv8Bn7Mm6Ll5Kk4Jj3Hh2Gg1Ff0Dd9Ss8");
+        std::fs::write(
+            p.join("fixtures/t.txt"),
+            format!(
+                "T={token}
+"
+            ),
+        )
+        .unwrap();
+        std::fs::write(
+            p.join("app.txt"),
+            format!(
+                "T={token}
+"
+            ),
+        )
+        .unwrap();
+        git(&["add", "."]);
+        git(&["commit", "-q", "-m", "x"]);
+        let mut b = globset::GlobSetBuilder::new();
+        b.add(globset::Glob::new("fixtures/**").unwrap());
+        let opts = DirectoryScanOptions {
+            tree: TreeScanOptions {
+                ignore: b.build().unwrap(),
+                ..Default::default()
+            },
+            history_depth: 5,
+            ..Default::default()
+        };
+        let r = scan_directory(&Engine::builtin().unwrap(), p, &opts);
+        assert!(r
+            .findings
+            .iter()
+            .all(|f| !f.resource.location.starts_with("fixtures/")));
+        assert!(r.findings.iter().any(|f| f.resource.location == "app.txt"));
+    }
+
+    #[test]
     fn policy_loading_from_tree_and_errors() {
         let dir = tempfile::tempdir().unwrap();
         let (p, origin) = load_repo_policy(dir.path(), None).unwrap();
