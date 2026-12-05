@@ -9,6 +9,7 @@
 pub mod audit;
 pub mod auth;
 pub mod client;
+pub mod protect;
 pub mod remediate;
 pub mod repo;
 
