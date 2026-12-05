@@ -9,6 +9,7 @@ pub mod deps;
 pub mod detect;
 pub mod rules;
 pub mod secrets;
+pub mod walk;
 pub mod workflow;
 
 pub use detect::{Engine, FileInput};
