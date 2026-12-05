@@ -126,7 +126,9 @@ The score maps to a risk level:
 | 40–69 | high |
 | 70 or more | critical |
 
-Any confirmed-malicious finding makes the level critical. `contributions`
+The level is never higher than the most severe finding: only low findings
+give at most *low*, and medium findings give at most *moderate*, however many
+there are. Any confirmed-malicious finding makes the level critical. `contributions`
 shows how many points each category added.
 
 The verdict uses the policy (`fail_severity`, default `high`;
