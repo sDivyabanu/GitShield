@@ -102,7 +102,9 @@ see [limitations](limitations.md). The checks look for:
 Versions locked in `package-lock.json`, `Cargo.lock` and pinned `requirements*.txt`
 entries are checked against [OSV.dev](https://osv.dev). Known
 vulnerabilities become `GS-OSV-VULN`, and malicious-package advisories become
-`GS-OSV-MALICIOUS` (confirmed). Only the ecosystem, package name and version
+`GS-OSV-MALICIOUS` (confirmed). Informational advisories, such as RustSec
+"unmaintained" notices, become low-severity `GS-OSV-ADVISORY` findings. They
+are not reported as vulnerabilities. Only the ecosystem, package name and version
 are sent.
 
 ## GitHub Actions workflows

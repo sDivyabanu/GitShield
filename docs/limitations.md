@@ -65,6 +65,13 @@ checks that ran, the ones that ran partially, and the ones that did not run.
 - Quarantine moves files but does not undo what they may already have done
   (persistence, stolen data, changed settings).
 
+## GitShield's own dependencies
+
+- GitShield uses `chrono` for timestamps. RustSec lists it as unmaintained
+  (RUSTSEC-2026-0543, informational). No vulnerability is known. Migrating to
+  `time` or `jiff` is planned. Until then, the self-scan reports it as a
+  low-severity notice.
+
 ## CI
 
 - The reusable workflow runs on GitHub-hosted Linux runners. Building
