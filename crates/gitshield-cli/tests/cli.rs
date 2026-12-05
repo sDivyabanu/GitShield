@@ -254,3 +254,52 @@ fn empty_directory_passes_without_claiming_it_is_clean() {
                 .and(predicate::str::contains("malware-free").not()),
         );
 }
+
+#[test]
+fn usage_errors_have_exit_code_2() {
+    let e = Env::new();
+    e.cmd()
+        .args(["inspect", "directory", "does/not/exist"])
+        .assert()
+        .code(2);
+    e.cmd()
+        .args(["inspect", "repository", "../etc"])
+        .assert()
+        .code(2);
+    e.cmd()
+        .args(["inspect", "directory", ".", "--base", "HEAD"])
+        .assert()
+        .code(2);
+    e.cmd()
+        .args([
+            "inspect",
+            "directory",
+            ".",
+            "--base",
+            "--upload-pack=x",
+            "--head",
+            "HEAD",
+        ])
+        .assert()
+        .code(2);
+    e.cmd()
+        .args(["findings"])
+        .assert()
+        .code(2)
+        .stderr(predicate::str::contains("no scan results"));
+    e.cmd()
+        .args(["quarantine", "restore", "not-an-id"])
+        .assert()
+        .code(2);
+    e.cmd().args(["protect", "install"]).assert().code(2);
+}
+
+#[test]
+fn missing_credentials_exit_code_3() {
+    let e = Env::new();
+    e.cmd_without_tools()
+        .args(["inspect", "account"])
+        .assert()
+        .code(3)
+        .stderr(predicate::str::contains("gh auth login"));
+}
