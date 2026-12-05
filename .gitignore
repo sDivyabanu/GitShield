@@ -1,0 +1,20 @@
+# Build output
+/target/
+**/*.rs.bk
+
+# GitShield runtime output (never commit scan results)
+/gitshield-reports/
+/.gitshield-home/
+
+# Editors / OS
+.idea/
+.vscode/*
+!.vscode/extensions.json
+*.swp
+.DS_Store
+Thumbs.db
+
+# Local secrets must never be committed
+.env
+.env.*
+!.env.example
