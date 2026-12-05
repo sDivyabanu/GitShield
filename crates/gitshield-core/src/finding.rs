@@ -648,6 +648,64 @@ pub fn dedup_findings(findings: &mut Vec<Finding>) {
 mod tests {
     use super::*;
 
+    fn secret(rule: &str, path: &str, line: Option<u32>, evidence: &str) -> Finding {
+        let mut res = Resource::file(path).with_repository("owner/lab");
+        if let Some(l) = line {
+            res = res.with_line(l);
+        }
+        Finding::builder(rule, "secret")
+            .severity(Severity::Critical)
+            .confidence(Confidence::High)
+            .category(Category::Secret)
+            .resource(res)
+            .evidence(evidence)
+            .rotate_credential(true)
+            .build()
+    }
+
+    #[test]
+    fn one_credential_found_three_ways_is_rotated_once() {
+        let ev = r#"GITHUB_TOKEN = "ghp_…[REDACTED 40 chars]""#;
+        let current = secret("GS-SEC-GITHUB-PAT", "config/settings.py", Some(7), ev);
+        let history = secret("GS-SEC-GITHUB-PAT", "config/settings.py", None, ev);
+        let gitleaks = secret("GS-GITLEAKS-GITHUB-PAT", "config/settings.py", Some(7), ev);
+        let all = vec![history, gitleaks, current];
+        let distinct = distinct_credentials(&all);
+        assert_eq!(distinct.len(), 1);
+        // The current-file occurrence (with a line) is preferred.
+        assert_eq!(distinct[0].resource.line, Some(7));
+        assert_eq!(crate::scoring::risk_summary(&all).credentials_to_rotate, 1);
+    }
+
+    #[test]
+    fn different_credentials_are_not_merged() {
+        let a = secret(
+            "GS-SEC-GITHUB-PAT",
+            "a.py",
+            Some(1),
+            "t = ghp_…[REDACTED 40 chars]",
+        );
+        let b = secret(
+            "GS-SEC-GITHUB-PAT",
+            "b.py",
+            Some(1),
+            "t = ghp_…[REDACTED 40 chars]",
+        );
+        let c = secret(
+            "GS-SEC-NPM-TOKEN",
+            "a.py",
+            Some(2),
+            "n = npm_…[REDACTED 40 chars]",
+        );
+        let mut no_evidence = secret("GS-SEC-JWT", "a.py", Some(3), "x");
+        no_evidence.evidence = None;
+        let mut no_evidence_2 = no_evidence.clone();
+        no_evidence_2.id = "GS-000000000001".into();
+        let not_rotating = Finding::builder("GS-SC-PIPE-SHELL", "pipe").build();
+        let all = vec![a, b, c, no_evidence, no_evidence_2, not_rotating];
+        assert_eq!(distinct_credentials(&all).len(), 5);
+    }
+
     fn sample(rule: &str, line: u32) -> Finding {
         Finding::builder(rule, "Sample")
             .severity(Severity::High)
