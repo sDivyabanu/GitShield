@@ -6,3 +6,4 @@ pub mod pathsafe;
 pub mod finding;
 pub mod scoring;
 pub mod report;
+pub mod config;
