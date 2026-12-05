@@ -3,3 +3,4 @@
 pub mod hashing;
 pub mod redact;
 pub mod pathsafe;
+pub mod finding;
