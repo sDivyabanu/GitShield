@@ -3,7 +3,7 @@
 //! is exactly the serde representation of [`ScanReport`]; see
 //! `docs/report-schema.md`.
 
-use crate::finding::{sort_findings, Finding, Severity};
+use crate::finding::{distinct_credentials, sort_findings, Finding, Severity};
 use crate::scoring::{risk_summary, RiskSummary};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -306,8 +306,10 @@ impl ScanReport {
             .filter(|c| matches!(c.status, CoverageStatus::Failed | CoverageStatus::Partial))
     }
 
+    /// Each exposed credential once, even when it was found in several places
+    /// (current file, Git history, external tools).
     pub fn credentials_to_rotate(&self) -> impl Iterator<Item = &Finding> {
-        self.findings.iter().filter(|f| f.rotate_credential)
+        distinct_credentials(&self.findings).into_iter()
     }
 
     /// File-name stem: `<kind>-<timestamp>`.

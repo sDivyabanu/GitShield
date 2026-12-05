@@ -6,7 +6,7 @@
 //! that confirmed malware is always critical). A score of 0 means "no findings
 //! were observed by the checks that ran" — never "secure".
 
-use crate::finding::{Confidence, Finding, Severity};
+use crate::finding::{distinct_credentials, Confidence, Finding, Severity};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -141,7 +141,7 @@ pub fn risk_summary(findings: &[Finding]) -> RiskSummary {
         by_severity,
         contributions,
         confirmed_malicious: confirmed,
-        credentials_to_rotate: findings.iter().filter(|f| f.rotate_credential).count(),
+        credentials_to_rotate: distinct_credentials(findings).len(),
     }
 }
 
