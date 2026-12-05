@@ -1,0 +1,45 @@
+# GitShield signature pack.
+#
+# Signatures produce findings with confidence = "confirmed". Only add entries
+# backed by verifiable evidence (a published hash or advisory). Never add
+# hashes or indicators that have not been verified - an unverified indicator
+# belongs in static.toml as a heuristic with an honest confidence level.
+#
+# Additional packs with the same format can be placed in
+# <GITSHIELD_HOME>/signatures/*.toml or passed with --signatures <file>.
+
+[meta]
+name = "gitshield-core-signatures"
+version = "2026.12.0"
+
+# --- Industry-standard anti-malware test file ---------------------------------
+# The EICAR test file is a harmless file that every anti-malware product treats
+# as a detection, so users can verify their tooling end to end.
+[[hash]]
+id = "GS-SIG-EICAR"
+name = "EICAR anti-malware test file"
+sha256 = "275a021bbfb6489e54d471899f7db9d1663fc695ec2fe2a2c4538aabf651fd0f"
+severity = "critical"
+description = "The file is byte-for-byte identical to the EICAR anti-malware test file. It is harmless, but it is detected as malware by design."
+reference = "https://www.eicar.org/download-anti-malware-testfile/"
+
+# --- GitShield harmless test fixtures ------------------------------------------
+# Used by GitShield's own tests and by `docs/local-scanning.md` to demonstrate
+# detection, quarantine and restore without touching real malware.
+[[hash]]
+id = "GS-SIG-TEST-HASH"
+name = "GitShield harmless test sample (hash)"
+sha256 = "f73304381ae241bd66eaa1117240d14e611c9e7705b9cecaba531d56c97e9228"
+severity = "critical"
+description = "The file matches the hash of GitShield's harmless test sample. It simulates a known-bad file for testing detection and quarantine."
+reference = "https://github.com/sDivyabanu/GitShield/blob/main/docs/local-scanning.md"
+
+# Content signatures are regular expressions. The bracketed hyphens keep this
+# rule file itself from matching its own pattern.
+[[content]]
+id = "GS-SIG-TEST-MARKER"
+name = "GitShield harmless test marker"
+pattern = "GITSHIELD[-]HARMLESS[-]TEST[-]INDICATOR[-][0-9]{4}"
+severity = "critical"
+description = "The file contains GitShield's harmless test marker string, which simulates an embedded known-bad indicator."
+reference = "https://github.com/sDivyabanu/GitShield/blob/main/docs/local-scanning.md"
