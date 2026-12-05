@@ -24,3 +24,4 @@ regex.workspace = true
 
 [dev-dependencies]
 mockito.workspace = true
+tar.workspace = true
