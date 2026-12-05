@@ -40,6 +40,38 @@ pub fn find_executable(name: &str) -> Option<PathBuf> {
     None
 }
 
+/// Express a path reported by an external tool relative to the scanned root,
+/// with forward slashes. Tools report paths either relative to their working
+/// directory (`repo/src/a.js` when invoked on `repo`) or absolute; both must
+/// map to the repository-relative path every other finding uses, or policy
+/// `ignore_paths` and CI annotations would not match.
+pub fn relative_to_root(root: &Path, reported: &str) -> String {
+    fn norm(p: &str) -> String {
+        let p = p.replace('\\', "/");
+        let p = p.strip_prefix("./").unwrap_or(&p);
+        p.trim_end_matches('/').to_string()
+    }
+    let file = norm(reported);
+    let root = norm(&root.to_string_lossy());
+    if root.is_empty() || root == "." {
+        return file;
+    }
+    let prefix_len = root.len();
+    let has_root_prefix = file.len() > prefix_len
+        && file.is_char_boundary(prefix_len)
+        && file.as_bytes()[prefix_len] == b'/'
+        && if cfg!(windows) {
+            file[..prefix_len].eq_ignore_ascii_case(&root)
+        } else {
+            file[..prefix_len] == root
+        };
+    if has_root_prefix {
+        file[prefix_len + 1..].to_string()
+    } else {
+        file
+    }
+}
+
 /// Result of running an external tool.
 pub struct ExternalRun {
     pub findings: Vec<Finding>,
@@ -100,7 +132,7 @@ pub fn run_gitleaks(root: &Path, history: bool, engine: &Engine, target: &Target
         );
     }
     let text = std::fs::read_to_string(&report).unwrap_or_else(|_| "[]".into());
-    match parse_gitleaks(&text, engine, target) {
+    match parse_gitleaks(&text, root, engine, target) {
         Ok(findings) => ExternalRun {
             coverage: CoverageItem::new(
                 check,
@@ -125,6 +157,7 @@ fn failed(check: &str, target: &str, why: &str) -> ExternalRun {
 /// the `Match` field is passed through GitShield's own redaction.
 pub fn parse_gitleaks(
     text: &str,
+    root: &Path,
     engine: &Engine,
     target: &Target,
 ) -> Result<Vec<Finding>, String> {
@@ -148,7 +181,7 @@ pub fn parse_gitleaks(
             .and_then(|x| x.as_str())
             .filter(|c| !c.is_empty());
         let matched = item.get("Match").and_then(|x| x.as_str()).unwrap_or("");
-        let mut res = Resource::file(file.replace('\\', "/"));
+        let mut res = Resource::file(relative_to_root(root, file));
         if line > 0 {
             res = res.with_line(line);
         }
@@ -264,11 +297,7 @@ pub fn parse_semgrep(
             .and_then(|x| x.as_str())
             .unwrap_or("semgrep");
         let path = r.get("path").and_then(|x| x.as_str()).unwrap_or("");
-        let rel = Path::new(path)
-            .strip_prefix(root)
-            .map(|p| p.to_string_lossy().to_string())
-            .unwrap_or_else(|_| path.to_string())
-            .replace('\\', "/");
+        let rel = relative_to_root(root, path);
         let line = r
             .pointer("/start/line")
             .and_then(|x| x.as_u64())
@@ -327,14 +356,14 @@ mod tests {
         let report = format!(
             r#"[{{"RuleID":"github-pat","Description":"GitHub PAT","File":"src\\a.js","StartLine":3,"Commit":"abc","Secret":"{tok}","Match":"token = {tok}"}}]"#
         );
-        let f = parse_gitleaks(&report, &e, &Target::default()).unwrap();
+        let f = parse_gitleaks(&report, Path::new("."), &e, &Target::default()).unwrap();
         assert_eq!(f.len(), 1);
         assert_eq!(f[0].resource.location, "src/a.js");
         assert_eq!(f[0].resource.commit.as_deref(), Some("abc"));
         assert_eq!(f[0].rule_id, "GS-GITLEAKS-GITHUB-PAT");
         assert!(!serde_json::to_string(&f).unwrap().contains(&tok));
-        assert!(parse_gitleaks("{}", &e, &Target::default()).is_err());
-        assert!(parse_gitleaks("not json", &e, &Target::default()).is_err());
+        assert!(parse_gitleaks("{}", Path::new("."), &e, &Target::default()).is_err());
+        assert!(parse_gitleaks("not json", Path::new("."), &e, &Target::default()).is_err());
     }
 
     #[test]
